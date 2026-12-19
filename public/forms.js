@@ -202,6 +202,14 @@ export function modalView(s,ui,type,data={}) {
       <p>What would you like to do with <strong>${esc(label)}</strong>?</p>
       <p class="muted"><strong>Archive</strong> hides the match from public lists and stats while keeping its scorecard intact. <strong>Delete permanently</strong> removes the match and its scorecard.</p>
     </div><div class="modal-footer"><button type="button" class="btn btn-outline" data-action="closeModal">Cancel</button><div class="form-submit">${!isActive(m)?'':button('Archive instead','archiveMatch','','btn btn-outline',`data-id="${esc(m.id)}"`)}<button type="submit" class="btn btn-danger">Delete permanently</button></div></div></form>`;
+  } else if(type==='confirmDeleteListing') {
+    const l=s.listings.find(x=>x.id===data.id);
+    if(!l) return '';
+    title='Delete listing';
+    body=`<form data-form="deleteListing" data-id="${esc(l.id)}"><div class="form-body">
+      <p>What would you like to do with <strong>${esc(l.name)}</strong>?</p>
+      <p class="muted"><strong>Archive</strong> hides this listing from directories and search while keeping it recoverable. <strong>Delete permanently</strong> removes it.</p>
+    </div><div class="modal-footer"><button type="button" class="btn btn-outline" data-action="closeModal">Cancel</button><div class="form-submit">${!isActive(l)?'':button('Archive instead','archiveListing','','btn btn-outline',`data-id="${esc(l.id)}"`)}<button type="submit" class="btn btn-danger">Delete permanently</button></div></div></form>`;
   } else if(type==='createMatch') {title='Create a match';body=matchForm(s,data);wide=true;}
   else if(type==='createTeam'||type==='editTeam') {
     title=type==='editTeam'?'Edit team':'Add a team';
@@ -248,7 +256,7 @@ export function searchResults(s,q) {
     ...s.tournaments.filter(isActive).map(t=>({name:t.name,sub:'Tournament · '+t.city,route:'tournament/'+t.id,ic:'trophy'})),
     ...s.teams.filter(isActive).map(t=>({name:t.name,sub:'Team · '+t.city,route:'team/'+t.id,ic:'shield'})),
     ...s.players.filter(isActive).map(p=>({name:p.name,sub:'Player · '+p.city,route:'player/'+p.id,ic:'user'})),
-    ...s.listings.map(l=>({name:l.name,sub:l.type+' · '+l.city,route:'listing/'+l.id,ic:'pin'}))
+    ...s.listings.filter(isActive).map(l=>({name:l.name,sub:l.type+' · '+l.city,route:'listing/'+l.id,ic:'pin'}))
   ];
   const list=query?items.filter(i=>(i.name+' '+i.sub).toLowerCase().includes(query)).slice(0,25):items.slice(0,5);
   return `<div class="search-label">${query?'Results':'Explore matches and tournaments'}</div>${list.map(i=>`<a href="#${i.route}" class="search-result"><span>${icon(i.ic,19)}</span><div><b>${esc(i.name)}</b><small>${esc(i.sub)}</small></div>${icon('right',16)}</a>`).join('')||'<p class="muted">No results found.</p>'}`;

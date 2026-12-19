@@ -264,6 +264,21 @@ export function applyAction(state,type,p={}) {
   } else if(type==='editListing') {
     const item=find(state.listings,p.id,'Listing');
     item.name=clean(p.name,'Name',80);item.city=clean(p.city,'City',60);item.description=optional(p.description,300);result={id:item.id};
+  } else if(type==='archiveListing') {
+    const item=find(state.listings,p.id,'Listing');
+    item.archivedAt=item.archivedAt||new Date().toISOString();
+    result={id:item.id,archivedAt:item.archivedAt};
+  } else if(type==='restoreListing') {
+    const item=find(state.listings,p.id,'Listing');
+    delete item.archivedAt;
+    result={id:item.id};
+  } else if(type==='deleteListing') {
+    const idx=state.listings.findIndex(x=>x.id===p.id);
+    if(idx<0) throw new Error('Listing not found.');
+    const item=state.listings[idx];
+    state.listings.splice(idx,1);
+    state.follows=state.follows.filter(f=>f.target!==item.id);
+    result={deleted:item.id,name:item.name};
   } else if(type==='profile') {
     const prior=p.id?find(state.profiles,p.id,'Profile'):null;
     const item=prior||{id:id()};

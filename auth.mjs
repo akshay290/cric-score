@@ -22,6 +22,9 @@ export const ADMIN_ONLY_ACTIONS = new Set([
   'archiveMatch',
   'restoreMatch',
   'deleteMatch',
+  'archiveListing',
+  'restoreListing',
+  'deleteListing',
 ]);
 
 export const AUTH_REQUIRED_ACTIONS = new Set([
@@ -51,7 +54,7 @@ export function checkActionAccess(actionType, user) {
   if (!AUTH_REQUIRED_ACTIONS.has(actionType)) return { ok: true };
   if (!user) return { ok: false, status: 401, error: 'Please sign in to continue.' };
   if (ADMIN_ONLY_ACTIONS.has(actionType) && user.role !== 'admin') {
-    return { ok: false, status: 403, error: 'Only an admin can add, edit, archive, or delete teams and players.' };
+    return { ok: false, status: 403, error: 'Only an admin can add, edit, archive, or delete this record.' };
   }
   return { ok: true };
 }

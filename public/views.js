@@ -139,10 +139,19 @@ export function networkPage(s,ui) {
       const adminControls=admin?`<div class="card-admin-actions">${arch?button('Restore','restoreTeam','check','btn btn-small btn-outline',`data-id="${t.id}"`):''}${button('Delete','confirmDeleteTeam','','btn btn-small btn-danger-outline',`data-id="${t.id}" aria-label="Delete ${esc(t.name)}"`)}</div>`:'';
       return `<article class="directory-card ${arch?'archived-card':''}" data-filter="${esc(t.name+' '+t.city)}">${crest(t,52)}<div class="directory-copy"><a href="#team/${t.id}"><h3>${esc(t.name)}${arch?'<span class="archived-pill">Archived</span>':''}</h3></a><p>${esc(t.city)} · ${t.playerIds.filter(id=>isActive(s.players.find(p=>p.id===id))).length} players</p></div>${adminControls||followBtn(s,ui,t.id)}</article>`;
     }).join('');
-  } else cards=s.listings.filter(l=>l.type.toLowerCase()===type).map(l=>`<article class="directory-card" data-filter="${esc(l.name+' '+l.city)}"><span class="listing-icon">${icon(type==='grounds'?'pin':type==='officials'?'flag':'book',24)}</span><div class="directory-copy"><a href="#listing/${l.id}"><h3>${esc(l.name)}</h3></a><p>${esc(l.city)} · ${esc(l.type)}</p></div>${icon('right',17)}</article>`).join('');
+  } else {
+    const all=s.listings.filter(l=>l.type.toLowerCase()===type);
+    const visible=all.filter(l=>showArchived||isActive(l));
+    archivedCount=all.filter(l=>!isActive(l)).length;
+    cards=visible.map(l=>{
+      const arch=!isActive(l);
+      const adminControls=admin?`<div class="card-admin-actions">${arch?button('Restore','restoreListing','check','btn btn-small btn-outline',`data-id="${l.id}"`):''}${button('Delete','confirmDeleteListing','','btn btn-small btn-danger-outline',`data-id="${l.id}" aria-label="Delete ${esc(l.name)}"`)}</div>`:'';
+      return `<article class="directory-card ${arch?'archived-card':''}" data-filter="${esc(l.name+' '+l.city)}"><span class="listing-icon">${icon(type==='grounds'?'pin':type==='officials'?'flag':'book',24)}</span><div class="directory-copy"><a href="#listing/${l.id}"><h3>${esc(l.name)}${arch?'<span class="archived-pill">Archived</span>':''}</h3></a><p>${esc(l.city)} · ${esc(l.type)}</p></div>${adminControls||icon('right',17)}</article>`;
+    }).join('');
+  }
   const action=type==='teams'?(admin?button('Add team','createTeam','plus'):''):type==='players'?(admin?button('Add player','createPlayer','plus'):''):button('Add listing','listing','plus','btn btn-primary',`data-type="${type}"`);
-  const adminBar=(type==='teams'||type==='players')&&admin
-    ? `<div class="admin-bar"><div class="admin-bar-copy">${roleBadge('admin')}<span>Manage ${esc(type)} — you can archive records to keep old scorecards or permanently delete them.</span></div>${archivedCount||showArchived?button(showArchived?'Hide archived ('+archivedCount+')':'Show archived ('+archivedCount+')','toggleArchived','','btn btn-small btn-outline'):''}</div>`
+  const adminBar=admin
+    ? `<div class="admin-bar"><div class="admin-bar-copy">${roleBadge('admin')}<span>Manage ${esc(type)} — you can archive records to hide them from public views or permanently delete them.</span></div>${archivedCount||showArchived?button(showArchived?'Hide archived ('+archivedCount+')':'Show archived ('+archivedCount+')','toggleArchived','','btn btn-small btn-outline'):''}</div>`
     : (type==='teams'||type==='players')&&!admin
     ? `<div class="admin-bar"><div class="admin-bar-copy">${icon('shield',16)}<span>Only an admin can add, edit, or remove ${esc(type)}.</span></div>${!ui.user?button('Admin sign in','auth','','btn btn-small btn-outline'):''}</div>`
     : '';
@@ -162,9 +171,11 @@ export function teamPage(s,ui,id) {
   const adminActions=admin?`${button('Edit team','editTeam','edit','btn btn-outline',`data-id="${id}"`)}${arch?button('Restore team','restoreTeam','check','btn btn-outline',`data-id="${id}"`):button('Archive','archiveTeam','','btn btn-outline',`data-id="${id}"`)}${button('Delete team','confirmDeleteTeam','','btn btn-danger-outline',`data-id="${id}"`)}`:'';
   return `<main class="main-wrap"><a class="back-link" href="#network/teams">${icon('back',16)}Teams</a><section class="profile-hero">${crest(t,78)}<div><div class="eyebrow">TEAM PROFILE${arch?' · ARCHIVED':''}</div><h1>${esc(t.name)}</h1><p>${esc(t.city)} · ${t.playerIds.length} players</p></div><div class="panel-actions">${followBtn(s,ui,id)}${adminActions}</div></section><section class="section"><div class="section-heading"><h2>Squad</h2></div><div class="directory-grid">${t.playerIds.filter(pid=>isActive(s.players.find(p=>p.id===pid))).map(pid=>{const p=s.players.find(x=>x.id===pid);return p?`<a class="directory-card" href="#player/${pid}">${avatar(p.name)}<div class="directory-copy"><h3>${esc(p.name)}</h3><p>${esc(p.role)}</p></div>${icon('right',16)}</a>`:'';}).join('')||'<p class="muted">No active players in this squad.</p>'}</div></section><section class="section"><div class="section-heading"><h2>Matches</h2></div><div class="match-grid">${ms.map(m=>matchCard(s,m,ui)).join('')||empty('No matches yet','Create a match for this team.')}</div></section></main>`;
 }
-export function listingPage(s,id) {
+export function listingPage(s,id,ui={}) {
   const l=s.listings.find(x=>x.id===id); if(!l) return missing();
-  return `<main class="main-wrap"><a class="back-link" href="#network/${l.type.toLowerCase()}">${icon('back',16)}Network</a>${heading(l.type,l.name,l.city,button('Edit listing','editListing','edit','btn btn-outline',`data-id="${id}"`))}<section class="panel"><div class="panel-heading"><h3>About</h3></div><p>${esc(l.description||'No description added.')}</p></section></main>`;
+  const arch=!isActive(l), admin=isAdmin(ui);
+  const actions=`<div class="panel-actions">${button('Edit listing','editListing','edit','btn btn-outline',`data-id="${id}"`)}${admin?(arch?button('Restore','restoreListing','check','btn btn-outline',`data-id="${id}"`):button('Archive','archiveListing','','btn btn-outline',`data-id="${id}"`))+button('Delete','confirmDeleteListing','','btn btn-danger-outline',`data-id="${id}"`):''}</div>`;
+  return `<main class="main-wrap"><a class="back-link" href="#network/${l.type.toLowerCase()}">${icon('back',16)}Network</a>${heading(arch?l.type+' · ARCHIVED':l.type,l.name,l.city,actions)}<section class="panel"><div class="panel-heading"><h3>About</h3></div><p>${esc(l.description||'No description added.')}</p></section></main>`;
 }
 export function communityPage(s,ui) {
   return `<main class="main-wrap narrow-wrap">${heading('CRICKET COMMUNITY','Community','Share match updates and celebrate your cricket community.',button('Write a post','post','plus'))}<div class="stack">${s.posts.map(p=>`<article class="panel post-card"><div class="post-header">${avatar(p.author,44)}<div><b>${esc(p.author)}</b><small>${since(p.date)}</small></div></div><p>${esc(p.text)}</p><button class="like-button ${p.likes.includes(ui.actor)?'liked':''}" data-action="like" data-id="${p.id}">${icon('heart',17)} ${p.likes.length} ${p.likes.length===1?'cheer':'cheers'}</button></article>`).join('')||empty('No posts yet','Share the first update.')}</div></main>`;

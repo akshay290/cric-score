@@ -31,7 +31,7 @@ function render(){
     case 'network':page=networkPage(state,ui);break;
     case 'player':page=playerPage(state,ui,id);break;
     case 'team':page=teamPage(state,ui,id);break;
-    case 'listing':page=listingPage(state,id);break;
+    case 'listing':page=listingPage(state,id,ui);break;
     case 'community':page=communityPage(state,ui);break;
     case 'insights':page=insightsPage(state);break;
     case 'store':page=storePage(state,ui);break;
@@ -167,6 +167,8 @@ document.addEventListener('click',async e=>{
   if(action==='restoreTournament'){await act('restoreTournament',{id},{close:true,message:'Tournament restored.'});return;}
   if(action==='archiveMatch'){await act('archiveMatch',{id},{close:true,message:'Match archived.'});return;}
   if(action==='restoreMatch'){await act('restoreMatch',{id},{close:true,message:'Match restored.'});return;}
+  if(action==='archiveListing'){await act('archiveListing',{id},{close:true,message:'Listing archived.'});return;}
+  if(action==='restoreListing'){await act('restoreListing',{id},{close:true,message:'Listing restored.'});return;}
   if(action==='scoreRun'){
     const runs=Number(a.dataset.value);
     if((runs===4||runs===6)&&ui.trackDirection){openModal('shot',{id,runs});return;}
@@ -195,7 +197,7 @@ document.addEventListener('click',async e=>{
     const res=await act('order',{items},{close:true,message:'Demo order recorded.'});
     if(res){ui.cart={};save('cricket-cart',{});render();}return;
   }
-  const adminModals=['createTeam','editTeam','createPlayer','editPlayer','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch'];
+  const adminModals=['createTeam','editTeam','createPlayer','editPlayer','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch','confirmDeleteListing'];
   if(adminModals.includes(action)&&!isAdmin()){
     if(!ui.user){replaceModal('auth',{tab:'login',error:'Please sign in as an admin to manage this item.'});}
     else{toast('Only an admin can perform this action.');}
@@ -205,7 +207,7 @@ document.addEventListener('click',async e=>{
   if(signInModals.includes(action)&&!ui.user){
     replaceModal('auth',{tab:'login',error:'Please sign in to continue.'});return;
   }
-  const modalActions=['auth','account','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch','createMatch','createTeam','editTeam','createPlayer','editPlayer','createTournament','editTournament','startMatch','openers','extra','wicket','editBall','editMatch','stream','shareMatch','overlay','endInnings','listing','editListing','profile','newProfile','editProfile','post','search','cart'];
+  const modalActions=['auth','account','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch','confirmDeleteListing','createMatch','createTeam','editTeam','createPlayer','editPlayer','createTournament','editTournament','startMatch','openers','extra','wicket','editBall','editMatch','stream','shareMatch','overlay','endInnings','listing','editListing','profile','newProfile','editProfile','post','search','cart'];
   if(modalActions.includes(action)){
     const data={id,tournament:a.dataset.tournament,type:a.dataset.type,tab:a.dataset.tab,innings:Number(a.dataset.innings||0),index:Number(a.dataset.index||0)};
     if(ui.modal)replaceModal(action,data);else openModal(action,data);return;
@@ -269,6 +271,12 @@ document.addEventListener('submit',async e=>{
   if(type==='deleteMatch'){
     const r=await act('deleteMatch',{id:p.id},{close:true,message:'Match deleted.'});
     if(r&&(route().startsWith('match/')||route().startsWith('score/'))) go('matches');
+    return;
+  }
+  if(type==='deleteListing'){
+    const listing=state.listings.find(x=>x.id===p.id);
+    const r=await act('deleteListing',{id:p.id},{close:true,message:'Listing deleted.'});
+    if(r&&route().startsWith('listing/')) go('network/'+(listing?.type?.toLowerCase()||'grounds'));
     return;
   }
   if(p.date){const d=new Date(p.date);if(Number.isNaN(d.getTime())){toast('Choose a valid date.');return;}p.date=d.toISOString();}

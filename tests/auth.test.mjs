@@ -45,6 +45,9 @@ test('self-signup always creates regular user role and cannot self-escalate', as
   assert.equal(checkActionAccess('archiveMatch', user).status, 403);
   assert.equal(checkActionAccess('restoreMatch', user).status, 403);
   assert.equal(checkActionAccess('deleteMatch', user).status, 403);
+  assert.equal(checkActionAccess('archiveListing', user).status, 403);
+  assert.equal(checkActionAccess('restoreListing', user).status, 403);
+  assert.equal(checkActionAccess('deleteListing', user).status, 403);
 
   // Regular user is allowed social/match actions
   assert.equal(checkActionAccess('post', user).ok, true);
@@ -177,5 +180,16 @@ test('admin archive, restore, and delete actions handle tournaments and matches 
   applyAction(state, 'deleteMatch', { id: 'm3' });
   assert.equal(state.matches.some(m => m.id === 'm3'), false);
   assert.equal(state.follows.some(f => f.target === 'm3'), false);
+
+  // Archive, restore, and delete listing (e.g., ground)
+  state.listings.push({ id: 'g1', type: 'Grounds', name: 'Test Oval', city: 'Pune' });
+  state.follows.push({ actor: 'u1', target: 'g1' });
+  applyAction(state, 'archiveListing', { id: 'g1' });
+  assert.ok(state.listings[0].archivedAt);
+  applyAction(state, 'restoreListing', { id: 'g1' });
+  assert.equal(state.listings[0].archivedAt, undefined);
+  applyAction(state, 'deleteListing', { id: 'g1' });
+  assert.equal(state.listings.length, 0);
+  assert.equal(state.follows.some(f => f.target === 'g1'), false);
 });
 

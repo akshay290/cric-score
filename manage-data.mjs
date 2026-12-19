@@ -5,8 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 const root=fileURLToPath(new URL('.',import.meta.url));
 const path=join(resolve(process.env.CRICKET_DATA_DIR||join(root,'data')),'cricket.sqlite');
 const [command='list',kind,...ids]=process.argv.slice(2);
-const kinds={team:'teams',teams:'teams',player:'players',players:'players',tournament:'tournaments',tournaments:'tournaments',match:'matches',matches:'matches'};
-const usage='Usage: node manage-data.mjs list [teams|players|tournaments|matches]\n       node manage-data.mjs archive|restore|delete team|player|tournament|match ID [ID ...]';
+const kinds={team:'teams',teams:'teams',player:'players',players:'players',tournament:'tournaments',tournaments:'tournaments',match:'matches',matches:'matches',listing:'listings',listings:'listings',ground:'listings',grounds:'listings'};
+const usage='Usage: node manage-data.mjs list [teams|players|tournaments|matches|listings]\n       node manage-data.mjs archive|restore|delete team|player|tournament|match|listing ID [ID ...]';
 function main() {
   if(!['list','archive','restore','delete'].includes(command)||kind&&!kinds[kind]||command!=='list'&&(!kind||!ids.length)) throw new Error(usage);
   if(!existsSync(path)) throw new Error('Workspace data was not found. Start the scorer once first.');
@@ -18,7 +18,7 @@ function main() {
     if(!row)throw new Error('Workspace data was not found.');
     const state=JSON.parse(row.body);
     if(command==='list') {
-      for(const collection of kind?[kinds[kind]]:['teams','players','tournaments','matches']) {
+      for(const collection of kind?[kinds[kind]]:['teams','players','tournaments','matches','listings']) {
         console.log('\n'+collection.toUpperCase());
         for(const item of state[collection]) console.log([item.id,item.name||item.venue||item.id,item.archivedAt?'Archived':'Active'].join('\t'));
       }
