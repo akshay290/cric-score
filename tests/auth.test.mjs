@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createAuthStore, checkActionAccess, hashPassword, verifyPassword } from '../auth.mjs';
+import { applyAction } from '../actions.mjs';
+
+function makeAuthDb(env = {}) {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  const auth = createAuthStore(db, env);
+  return { db, auth };
+}
+
+test('password hashing uses salted scrypt and verifies accurately', async () => {
+  const h1 = await hashPassword('CorrectHorse99!');
+  const h2 = await hashPassword('CorrectHorse99!');
+  assert.notEqual(h1, h2);
+  assert.equal(await verifyPassword('CorrectHorse99!', h1), true);
+  assert.equal(await verifyPassword('WrongPassword!', h1), false);
+});
+
+test('self-signup always creates regular user role and cannot self-escalate', async () => {
+  const { auth } = makeAuthDb();
+  assert.equal(auth.status().adminSetupAvailable, true);
+  const { user, token } = await auth.signup({
+    name: 'Regular Player',
+    email: 'USER@Example.com',
+    password: 'MemberPassword1!',
+    role: 'admin',
+  });
+  assert.equal(user.role, 'user');
+  assert.equal(user.email, 'user@example.com');
+  assert.equal(auth.getUserFromHeader('Bearer ' + token).id, user.id);
+
+  // Regular user is denied team and player mutations
+  assert.equal(checkActionAccess('createTeam', user).status, 403);
+  assert.equal(checkActionAccess('deleteTeam', user).status, 403);
+  assert.equal(checkActionAccess('createPlayer', user).status, 403);
+  assert.equal(checkActionAccess('deletePlayer', user).status, 403);
+  assert.equal(checkActionAccess('archiveTeam', user).status, 403);
+  assert.equal(checkActionAccess('archivePlayer', user).status, 403);
+
+  // Regular user is allowed social/match actions
+  assert.equal(checkActionAccess('post', user).ok, true);
+  assert.equal(checkActionAccess('follow', user).ok, true);
+  assert.equal(checkActionAccess('like', user).ok, true);
+
+  // Guest gets 401
+  assert.equal(checkActionAccess('createTeam', null).status, 401);
+  assert.equal(checkActionAccess('post', null).status, 401);
+
+  // Logout revokes token
+  auth.revokeHeader('Bearer ' + token);
+  assert.equal(auth.getUserFromHeader('Bearer ' + token), null);
+});
+
+test('admin setup locks permanently and env admin overrides setup', async () => {
+  const { auth } = makeAuthDb();
+  const admin = await auth.setupAdmin({ name: 'Owner', email: 'owner@club.com', password: 'OwnerPassword1!' });
+  assert.equal(admin.user.role, 'admin');
+  assert.equal(auth.status().adminSetupAvailable, false);
+  await assert.rejects(() => auth.setupAdmin({ name: 'Second', email: 'second@club.com', password: 'SecondPassword1!' }), /already been set up/);
+  assert.equal(checkActionAccess('deleteTeam', admin.user).ok, true);
+  assert.equal(checkActionAccess('createPlayer', admin.user).ok, true);
+
+  const envAuth = makeAuthDb({ ADMIN_EMAIL: 'boss@club.com', ADMIN_PASSWORD: 'EnvBossPassword1!' }).auth;
+  assert.equal(envAuth.status().adminSetupAvailable, false);
+  assert.equal(envAuth.status().envAdminActive, true);
+  await assert.rejects(() => envAuth.setupAdmin({ name: 'Nope', email: 'nope@club.com', password: 'NopePassword1!' }), /environment variables/);
+  const envLogin = await envAuth.login({ email: 'boss@club.com', password: 'EnvBossPassword1!' });
+  assert.equal(envLogin.user.role, 'admin');
+  await assert.rejects(() => envAuth.login({ email: 'boss@club.com', password: 'WrongPassword!' }), /Invalid/);
+});
+
+test('archive, restore, and delete actions clean references safely', () => {
+  const state = {
+    teams: [{ id: 't1', name: 'Alpha', short: 'ALP', city: 'Pune', playerIds: ['p1'] }],
+    players: [{ id: 'p1', name: 'Player One', city: 'Pune', role: 'Batter', teamId: 't1' }],
+    matches: [],
+    tournaments: [{ id: 'tr1', name: 'Cup', teamIds: ['t1'] }],
+    listings: [],
+    profiles: [{ id: 'pr1', name: 'Profile', playerId: 'p1' }],
+    posts: [],
+    follows: [{ actor: 'u1', target: 'p1' }, { actor: 'u1', target: 't1' }],
+    orders: [],
+  };
+
+  applyAction(state, 'archivePlayer', { id: 'p1' });
+  assert.ok(state.players[0].archivedAt);
+  applyAction(state, 'restorePlayer', { id: 'p1' });
+  assert.equal(state.players[0].archivedAt, undefined);
+
+  applyAction(state, 'deletePlayer', { id: 'p1' });
+  assert.equal(state.players.length, 0);
+  assert.deepEqual(state.teams[0].playerIds, []);
+  assert.equal(state.profiles[0].playerId, null);
+  assert.equal(state.follows.some(f => f.target === 'p1'), false);
+
+  // Team referenced by match requires force flag to permanently delete
+  state.matches.push({ id: 'm1', teamAId: 't1', teamBId: 't2' });
+  assert.throws(() => applyAction(state, 'deleteTeam', { id: 't1' }), /Archive/);
+  applyAction(state, 'deleteTeam', { id: 't1', force: true });
+  assert.equal(state.teams.length, 0);
+  assert.deepEqual(state.tournaments[0].teamIds, []);
+  assert.equal(state.follows.some(f => f.target === 't1'), false);
+});

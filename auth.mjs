@@ -1,0 +1,350 @@
+import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+
+const scryptAsync = promisify(scrypt);
+
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const ADMIN_ONLY_ACTIONS = new Set([
+  'createTeam',
+  'editTeam',
+  'archiveTeam',
+  'restoreTeam',
+  'deleteTeam',
+  'createPlayer',
+  'editPlayer',
+  'archivePlayer',
+  'restorePlayer',
+  'deletePlayer',
+]);
+
+export const AUTH_REQUIRED_ACTIONS = new Set([
+  ...ADMIN_ONLY_ACTIONS,
+  'createMatch',
+  'startMatch',
+  'ball',
+  'undo',
+  'bowler',
+  'openers',
+  'endInnings',
+  'editBall',
+  'editMatch',
+  'stream',
+  'createTournament',
+  'editTournament',
+  'listing',
+  'editListing',
+  'profile',
+  'follow',
+  'post',
+  'like',
+  'order',
+]);
+
+export function checkActionAccess(actionType, user) {
+  if (!AUTH_REQUIRED_ACTIONS.has(actionType)) return { ok: true };
+  if (!user) return { ok: false, status: 401, error: 'Please sign in to continue.' };
+  if (ADMIN_ONLY_ACTIONS.has(actionType) && user.role !== 'admin') {
+    return { ok: false, status: 403, error: 'Only an admin can add, edit, archive, or delete teams and players.' };
+  }
+  return { ok: true };
+}
+
+export function normalizeEmail(raw) {
+  const email = String(raw ?? '').trim().toLowerCase();
+  if (!email || email.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Enter a valid email address.');
+  }
+  return email;
+}
+
+export function normalizeName(raw) {
+  const name = String(raw ?? '').trim();
+  if (!name || name.length > 70) {
+    throw new Error('Name is required and must be under 71 characters.');
+  }
+  return name;
+}
+
+export function validatePassword(raw) {
+  const password = String(raw ?? '');
+  if (password.length < 8) {
+    throw new Error('Password must be at least 8 characters long.');
+  }
+  if (password.length > 128) {
+    throw new Error('Password must be under 129 characters.');
+  }
+  return password;
+}
+
+export async function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  const key = await scryptAsync(password, salt, 64);
+  return `scrypt$${salt}$${Buffer.from(key).toString('hex')}`;
+}
+
+export async function verifyPassword(password, stored) {
+  if (typeof stored !== 'string') return false;
+  const parts = stored.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hashHex] = parts;
+  if (!salt || !hashHex) return false;
+  const derived = Buffer.from(await scryptAsync(String(password ?? ''), salt, 64));
+  const expected = Buffer.from(hashHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return timingSafeEqual(derived, expected);
+}
+
+export function safeEqualString(a, b) {
+  const da = createHash('sha256').update(String(a ?? '')).digest();
+  const db = createHash('sha256').update(String(b ?? '')).digest();
+  return timingSafeEqual(da, db);
+}
+
+export function hashToken(token) {
+  return createHash('sha256').update(String(token)).digest('hex');
+}
+
+export function publicUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role === 'admin' ? 'admin' : 'user',
+    city: row.city || '',
+    playerId: row.player_id || null,
+    createdAt: row.created_at,
+  };
+}
+
+export function createAuthStore(db, env = process.env) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      city TEXT NOT NULL DEFAULT '',
+      player_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+
+  const qCountAdmins = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'");
+  const qFindUserByEmail = db.prepare('SELECT * FROM users WHERE email = ?');
+  const qFindUserById = db.prepare('SELECT * FROM users WHERE id = ?');
+  const qInsertUser = db.prepare(
+    'INSERT INTO users (id, name, email, password_hash, role, city, player_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  const qUpdateUserRoleAndPassword = db.prepare(
+    'UPDATE users SET role = ?, password_hash = ?, name = ? WHERE id = ?'
+  );
+  const qInsertSession = db.prepare(
+    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
+  );
+  const qGetSession = db.prepare(
+    'SELECT u.* , s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'
+  );
+  const qDeleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
+  const qDeleteExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+  const qListUsers = db.prepare('SELECT id, name, email, role, city, player_id, created_at FROM users ORDER BY created_at ASC');
+
+  // Simple in-memory rate limiter for auth endpoints
+  const attempts = new Map();
+  const RATE_WINDOW_MS = 10 * 60 * 1000;
+  const MAX_ATTEMPTS = 20;
+
+  function checkRateLimit(key) {
+    const now = Date.now();
+    const entry = attempts.get(key);
+    if (!entry || now - entry.start > RATE_WINDOW_MS) {
+      attempts.set(key, { start: now, count: 1 });
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > MAX_ATTEMPTS) {
+      throw Object.assign(new Error('Too many authentication attempts. Please wait a few minutes and try again.'), { status: 429 });
+    }
+  }
+
+  function getEnvAdminConfig() {
+    const password = String(env.ADMIN_PASSWORD ?? '').trim();
+    if (!password) return null;
+    const rawEmail = String(env.ADMIN_EMAIL ?? '').trim().toLowerCase();
+    return {
+      email: rawEmail || 'admin@cricheroes.local',
+      password,
+    };
+  }
+
+  function hasAdmin() {
+    if (getEnvAdminConfig()) return true;
+    const row = qCountAdmins.get();
+    return Number(row?.count || 0) > 0;
+  }
+
+  function status() {
+    const envAdmin = getEnvAdminConfig();
+    const dbAdminExists = Number(qCountAdmins.get()?.count || 0) > 0;
+    return {
+      adminConfigured: Boolean(envAdmin) || dbAdminExists,
+      adminSetupAvailable: !envAdmin && !dbAdminExists,
+      envAdminActive: Boolean(envAdmin),
+    };
+  }
+
+  function issueSession(userId) {
+    const now = Date.now();
+    qDeleteExpired.run(now);
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = hashToken(token);
+    qInsertSession.run(tokenHash, userId, new Date(now).toISOString(), now + SESSION_TTL_MS);
+    return token;
+  }
+
+  function getUserFromHeader(authHeader) {
+    if (typeof authHeader !== 'string') return null;
+    const match = authHeader.match(/^Bearer\s+([A-Za-z0-9\-_]{20,200})$/);
+    if (!match) return null;
+    const tokenHash = hashToken(match[1]);
+    const row = qGetSession.get(tokenHash);
+    if (!row) return null;
+    if (Number(row.expires_at) <= Date.now()) {
+      qDeleteSession.run(tokenHash);
+      return null;
+    }
+    return publicUser(row);
+  }
+
+  function revokeHeader(authHeader) {
+    if (typeof authHeader !== 'string') return;
+    const match = authHeader.match(/^Bearer\s+([A-Za-z0-9\-_]{20,200})$/);
+    if (!match) return;
+    qDeleteSession.run(hashToken(match[1]));
+  }
+
+  async function signup(payload, rateKey = 'global') {
+    checkRateLimit('signup:' + rateKey);
+    const name = normalizeName(payload?.name);
+    const email = normalizeEmail(payload?.email);
+    const password = validatePassword(payload?.password);
+    const city = String(payload?.city ?? '').trim().slice(0, 60);
+    const envAdmin = getEnvAdminConfig();
+    if (envAdmin && safeEqualString(email, envAdmin.email)) {
+      throw Object.assign(new Error('This email is reserved for the administrator.'), { status: 409 });
+    }
+    const existing = qFindUserByEmail.get(email);
+    if (existing) {
+      throw Object.assign(new Error('An account with this email already exists.'), { status: 409 });
+    }
+    const passwordHash = await hashPassword(password);
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    // Self-registration always receives the non-privileged 'user' role.
+    qInsertUser.run(id, name, email, passwordHash, 'user', city, null, createdAt);
+    const user = publicUser(qFindUserById.get(id));
+    const token = issueSession(id);
+    return { user, token };
+  }
+
+  async function setupAdmin(payload, rateKey = 'global') {
+    checkRateLimit('setup:' + rateKey);
+    if (getEnvAdminConfig()) {
+      throw Object.assign(new Error('Admin login is already configured via server environment variables.'), { status: 409 });
+    }
+    const name = normalizeName(payload?.name);
+    const email = normalizeEmail(payload?.email);
+    const password = validatePassword(payload?.password);
+    const city = String(payload?.city ?? '').trim().slice(0, 60);
+    const passwordHash = await hashPassword(password);
+
+    db.exec('BEGIN IMMEDIATE');
+    let id;
+    try {
+      if (Number(qCountAdmins.get()?.count || 0) > 0) {
+        throw Object.assign(new Error('An admin account has already been set up. Please sign in instead.'), { status: 409 });
+      }
+      const existing = qFindUserByEmail.get(email);
+      if (existing) {
+        throw Object.assign(new Error('An account with this email already exists. Use a different email for the admin account.'), { status: 409 });
+      }
+      id = randomUUID();
+      qInsertUser.run(id, name, email, passwordHash, 'admin', city, null, new Date().toISOString());
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    const user = publicUser(qFindUserById.get(id));
+    const token = issueSession(id);
+    return { user, token };
+  }
+
+  async function login(payload, rateKey = 'global') {
+    checkRateLimit('login:' + rateKey);
+    const email = normalizeEmail(payload?.email);
+    const password = String(payload?.password ?? '');
+    if (!password) {
+      throw Object.assign(new Error('Enter your password.'), { status: 400 });
+    }
+
+    const envAdmin = getEnvAdminConfig();
+    if (envAdmin && safeEqualString(email, envAdmin.email)) {
+      if (!safeEqualString(password, envAdmin.password)) {
+        throw Object.assign(new Error('Invalid email or password.'), { status: 401 });
+      }
+      const existing = qFindUserByEmail.get(email);
+      let userId;
+      if (existing) {
+        const syncedHash = await hashPassword(envAdmin.password);
+        qUpdateUserRoleAndPassword.run('admin', syncedHash, existing.name || 'Admin', existing.id);
+        userId = existing.id;
+      } else {
+        userId = randomUUID();
+        const syncedHash = await hashPassword(envAdmin.password);
+        qInsertUser.run(userId, 'Admin', email, syncedHash, 'admin', '', null, new Date().toISOString());
+      }
+      const user = publicUser(qFindUserById.get(userId));
+      const token = issueSession(userId);
+      return { user, token };
+    }
+
+    const row = qFindUserByEmail.get(email);
+    if (!row) {
+      // Run dummy scrypt work to reduce user-enumeration timing signal
+      await verifyPassword(password, 'scrypt$00000000000000000000000000000000$' + '0'.repeat(128));
+      throw Object.assign(new Error('Invalid email or password.'), { status: 401 });
+    }
+    const ok = await verifyPassword(password, row.password_hash);
+    if (!ok) {
+      throw Object.assign(new Error('Invalid email or password.'), { status: 401 });
+    }
+    const user = publicUser(row);
+    const token = issueSession(row.id);
+    return { user, token };
+  }
+
+  function listUsers() {
+    return qListUsers.all().map(publicUser);
+  }
+
+  return {
+    hasAdmin,
+    status,
+    getUserFromHeader,
+    revokeHeader,
+    signup,
+    setupAdmin,
+    login,
+    listUsers,
+  };
+}
