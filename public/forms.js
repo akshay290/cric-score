@@ -20,7 +20,7 @@ function matchForm(s,data) {
   const a=available[0]?.id, b=available[1]?.id;
   const teams=available.map(x=>[x.id,x.name]);
   return form('createMatch',
-    field('Tournament','tournamentId',select('tournamentId',[['','Friendly match'],...s.tournaments.map(x=>[x.id,x.name])],t?.id||'','data-match-tournament'))+
+    field('Tournament','tournamentId',select('tournamentId',[['','Friendly match'],...s.tournaments.filter(x=>isActive(x)||x.id===t?.id).map(x=>[x.id,x.name])],t?.id||'','data-match-tournament'))+
     `<div class="form-grid">${field('Team A','teamAId',select('teamAId',teams,a,'required data-match-team'))}${field('Team B','teamBId',select('teamBId',teams,b,'required data-match-team'))}</div>`+
     `<div data-lineups>${lineupFields(s,a,'lineupA')}${lineupFields(s,b,'lineupB')}</div>`+
     `<div class="form-grid">${field('Overs per side','overs',input('overs',t?.overs||20,'type="number" min="1" max="100" required'))}${field('Match date and time','date',dateInput(new Date()))}</div>`+
@@ -159,8 +159,8 @@ export function modalView(s,ui,type,data={}) {
     body=`<div class="form-body">
       <div class="account-summary">${avatar(u.name,44)}<div><b>${esc(u.name)} <span class="role-badge role-${u.role==='admin'?'admin':'user'}">${u.role==='admin'?'Admin':'User'}</span></b><small>${esc(u.email)}</small></div></div>
       ${u.role==='admin'
-        ? `<div class="auth-note">You are signed in as <strong>Admin</strong>. You can add, edit, archive, restore, and delete teams and players.</div><div class="panel-actions">${linkBtn('Manage teams','network/teams','users','btn btn-outline')}${linkBtn('Manage players','network/players','user','btn btn-outline')}</div>`
-        : `<div class="auth-note">You are signed in as a regular member. Only an admin can add or remove teams and players.</div>`}
+        ? `<div class="auth-note">You are signed in as <strong>Admin</strong>. You can add, edit, archive, restore, and delete teams, players, tournaments, and matches.</div><div class="panel-actions">${linkBtn('Manage teams','network/teams','users','btn btn-outline')}${linkBtn('Manage players','network/players','user','btn btn-outline')}${linkBtn('Manage tournaments','tournaments','trophy','btn btn-outline')}${linkBtn('Manage matches','matches','ball','btn btn-outline')}</div>`
+        : `<div class="auth-note">You are signed in as a regular member. Only an admin can add or remove teams and players, or remove tournaments and matches.</div>`}
       <div class="panel-actions">${linkBtn('My account','profile','user','btn btn-outline')}${button('Sign out','logout','','btn btn-danger-outline')}</div>
     </div>`;
   } else if(type==='confirmDeleteTeam') {
@@ -182,6 +182,26 @@ export function modalView(s,ui,type,data={}) {
       <p>Are you sure you want to remove <strong>${esc(p.name)}</strong>?</p>
       <p class="muted"><strong>Archive</strong> hides the player from directories while keeping old scorecards intact. <strong>Delete permanently</strong> removes the player record and removes them from team rosters.</p>
     </div><div class="modal-footer"><button type="button" class="btn btn-outline" data-action="closeModal">Cancel</button><div class="form-submit">${!isActive(p)?'':button('Archive instead','archivePlayer','','btn btn-outline',`data-id="${esc(p.id)}"`)}<button type="submit" class="btn btn-danger">Delete permanently</button></div></div></form>`;
+  } else if(type==='confirmDeleteTournament') {
+    const t=s.tournaments.find(x=>x.id===data.id);
+    if(!t) return '';
+    const matchCount=s.matches.filter(m=>m.tournamentId===t.id).length;
+    title='Delete tournament';
+    body=`<form data-form="deleteTournament" data-id="${esc(t.id)}"><div class="form-body">
+      <p>What would you like to do with <strong>${esc(t.name)}</strong>?</p>
+      ${matchCount
+        ? `<div class="auth-note">This tournament has <strong>${matchCount}</strong> linked ${matchCount===1?'match':'matches'}. <strong>Archiving</strong> is recommended so fixtures and scorecards remain intact.</div><label class="check-label"><input type="checkbox" name="force" value="1"> I understand — permanently delete this tournament</label><label class="check-label"><input type="checkbox" name="deleteMatches" value="1"> Also delete its ${matchCount} linked ${matchCount===1?'match':'matches'} (otherwise keep them as friendly matches)</label>`
+        : `<p class="muted">Deleting permanently removes this tournament from the match centre.</p>`}
+    </div><div class="modal-footer"><button type="button" class="btn btn-outline" data-action="closeModal">Cancel</button><div class="form-submit">${!isActive(t)?'':button('Archive instead','archiveTournament','','btn btn-outline',`data-id="${esc(t.id)}"`)}<button type="submit" class="btn btn-danger">Delete permanently</button></div></div></form>`;
+  } else if(type==='confirmDeleteMatch') {
+    const m=match(s,data.id);
+    if(!m) return '';
+    const label=team(s,m.teamAId).name+' vs '+team(s,m.teamBId).name;
+    title='Delete match';
+    body=`<form data-form="deleteMatch" data-id="${esc(m.id)}"><div class="form-body">
+      <p>What would you like to do with <strong>${esc(label)}</strong>?</p>
+      <p class="muted"><strong>Archive</strong> hides the match from public lists and stats while keeping its scorecard intact. <strong>Delete permanently</strong> removes the match and its scorecard.</p>
+    </div><div class="modal-footer"><button type="button" class="btn btn-outline" data-action="closeModal">Cancel</button><div class="form-submit">${!isActive(m)?'':button('Archive instead','archiveMatch','','btn btn-outline',`data-id="${esc(m.id)}"`)}<button type="submit" class="btn btn-danger">Delete permanently</button></div></div></form>`;
   } else if(type==='createMatch') {title='Create a match';body=matchForm(s,data);wide=true;}
   else if(type==='createTeam'||type==='editTeam') {
     title=type==='editTeam'?'Edit team':'Add a team';
@@ -224,8 +244,8 @@ export function modalView(s,ui,type,data={}) {
 export function searchResults(s,q) {
   const query=q.trim().toLowerCase();
   const items=[
-    ...s.matches.map(m=>({name:team(s,m.teamAId).name+' vs '+team(s,m.teamBId).name,sub:'Match · '+m.status,route:'match/'+m.id,ic:'ball'})),
-    ...s.tournaments.map(t=>({name:t.name,sub:'Tournament · '+t.city,route:'tournament/'+t.id,ic:'trophy'})),
+    ...s.matches.filter(isActive).map(m=>({name:team(s,m.teamAId).name+' vs '+team(s,m.teamBId).name,sub:'Match · '+m.status,route:'match/'+m.id,ic:'ball'})),
+    ...s.tournaments.filter(isActive).map(t=>({name:t.name,sub:'Tournament · '+t.city,route:'tournament/'+t.id,ic:'trophy'})),
     ...s.teams.filter(isActive).map(t=>({name:t.name,sub:'Team · '+t.city,route:'team/'+t.id,ic:'shield'})),
     ...s.players.filter(isActive).map(p=>({name:p.name,sub:'Player · '+p.city,route:'player/'+p.id,ic:'user'})),
     ...s.listings.map(l=>({name:l.name,sub:l.type+' · '+l.city,route:'listing/'+l.id,ic:'pin'}))

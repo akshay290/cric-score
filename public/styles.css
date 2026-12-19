@@ -136,7 +136,8 @@ h1,h2,h3,h4 { color: var(--ink); letter-spacing: -.035em; }
 .card-footer > span .icon { color: #7f8a98; }
 .card-arrow, .t-card-arrow { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; color: #657181; width: 27px; height: 27px; }
 .card-arrow:hover { color: var(--red); background: #fcedee; }
-.tournament-card { display: flex; align-items: center; gap: 13px; padding: 17px; min-width: 0; }
+.tournament-card { display: flex; align-items: center; gap: 13px; padding: 17px; min-width: 0; flex-wrap: wrap; }
+.tournament-card-main { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1; }
 .tournament-icon, .listing-icon { display: inline-flex; align-items: center; justify-content: center; width: 50px; height: 50px; border-radius: 12px; flex: none; }
 .tournament-icon { color: var(--t-color); background: color-mix(in srgb, var(--t-color) 11%, white); }
 .tournament-copy { min-width: 0; flex: 1; }

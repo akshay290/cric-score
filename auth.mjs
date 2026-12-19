@@ -16,6 +16,12 @@ export const ADMIN_ONLY_ACTIONS = new Set([
   'archivePlayer',
   'restorePlayer',
   'deletePlayer',
+  'archiveTournament',
+  'restoreTournament',
+  'deleteTournament',
+  'archiveMatch',
+  'restoreMatch',
+  'deleteMatch',
 ]);
 
 export const AUTH_REQUIRED_ACTIONS = new Set([

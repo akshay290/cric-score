@@ -39,6 +39,12 @@ test('self-signup always creates regular user role and cannot self-escalate', as
   assert.equal(checkActionAccess('deletePlayer', user).status, 403);
   assert.equal(checkActionAccess('archiveTeam', user).status, 403);
   assert.equal(checkActionAccess('archivePlayer', user).status, 403);
+  assert.equal(checkActionAccess('archiveTournament', user).status, 403);
+  assert.equal(checkActionAccess('restoreTournament', user).status, 403);
+  assert.equal(checkActionAccess('deleteTournament', user).status, 403);
+  assert.equal(checkActionAccess('archiveMatch', user).status, 403);
+  assert.equal(checkActionAccess('restoreMatch', user).status, 403);
+  assert.equal(checkActionAccess('deleteMatch', user).status, 403);
 
   // Regular user is allowed social/match actions
   assert.equal(checkActionAccess('post', user).ok, true);
@@ -47,6 +53,8 @@ test('self-signup always creates regular user role and cannot self-escalate', as
 
   // Guest gets 401
   assert.equal(checkActionAccess('createTeam', null).status, 401);
+  assert.equal(checkActionAccess('deleteTournament', null).status, 401);
+  assert.equal(checkActionAccess('deleteMatch', null).status, 401);
   assert.equal(checkActionAccess('post', null).status, 401);
 
   // Logout revokes token
@@ -62,6 +70,12 @@ test('admin setup locks permanently and env admin overrides setup', async () => 
   await assert.rejects(() => auth.setupAdmin({ name: 'Second', email: 'second@club.com', password: 'SecondPassword1!' }), /already been set up/);
   assert.equal(checkActionAccess('deleteTeam', admin.user).ok, true);
   assert.equal(checkActionAccess('createPlayer', admin.user).ok, true);
+  assert.equal(checkActionAccess('archiveTournament', admin.user).ok, true);
+  assert.equal(checkActionAccess('restoreTournament', admin.user).ok, true);
+  assert.equal(checkActionAccess('deleteTournament', admin.user).ok, true);
+  assert.equal(checkActionAccess('archiveMatch', admin.user).ok, true);
+  assert.equal(checkActionAccess('restoreMatch', admin.user).ok, true);
+  assert.equal(checkActionAccess('deleteMatch', admin.user).ok, true);
 
   const envAuth = makeAuthDb({ ADMIN_EMAIL: 'boss@club.com', ADMIN_PASSWORD: 'EnvBossPassword1!' }).auth;
   assert.equal(envAuth.status().adminSetupAvailable, false);
@@ -104,3 +118,64 @@ test('archive, restore, and delete actions clean references safely', () => {
   assert.deepEqual(state.tournaments[0].teamIds, []);
   assert.equal(state.follows.some(f => f.target === 't1'), false);
 });
+
+test('admin archive, restore, and delete actions handle tournaments and matches safely', () => {
+  const state = {
+    teams: [{ id: 't1', name: 'Alpha' }, { id: 't2', name: 'Beta' }],
+    players: [],
+    tournaments: [
+      { id: 'tr1', name: 'Summer Cup', teamIds: ['t1', 't2'] },
+      { id: 'tr2', name: 'Winter Cup', teamIds: ['t1', 't2'] },
+    ],
+    matches: [
+      { id: 'm1', tournamentId: 'tr1', teamAId: 't1', teamBId: 't2' },
+      { id: 'm2', tournamentId: 'tr2', teamAId: 't1', teamBId: 't2' },
+      { id: 'm3', tournamentId: null, teamAId: 't1', teamBId: 't2' },
+    ],
+    listings: [],
+    profiles: [],
+    posts: [],
+    follows: [
+      { actor: 'u1', target: 'tr1' },
+      { actor: 'u1', target: 'tr2' },
+      { actor: 'u1', target: 'm2' },
+      { actor: 'u1', target: 'm3' },
+    ],
+    orders: [],
+  };
+
+  // Archive and restore tournament
+  applyAction(state, 'archiveTournament', { id: 'tr1' });
+  assert.ok(state.tournaments[0].archivedAt);
+  applyAction(state, 'restoreTournament', { id: 'tr1' });
+  assert.equal(state.tournaments[0].archivedAt, undefined);
+
+  // Archive and restore match
+  applyAction(state, 'archiveMatch', { id: 'm3' });
+  assert.ok(state.matches.find(m => m.id === 'm3').archivedAt);
+  applyAction(state, 'restoreMatch', { id: 'm3' });
+  assert.equal(state.matches.find(m => m.id === 'm3').archivedAt, undefined);
+
+  // Deleting tournament with linked matches requires force
+  assert.throws(() => applyAction(state, 'deleteTournament', { id: 'tr1' }), /Archive/);
+
+  // Force delete without deleteMatches keeps match as friendly (tournamentId = null)
+  const r1 = applyAction(state, 'deleteTournament', { id: 'tr1', force: true });
+  assert.equal(r1.removedMatches, 0);
+  assert.equal(state.tournaments.some(t => t.id === 'tr1'), false);
+  assert.equal(state.matches.find(m => m.id === 'm1').tournamentId, null);
+  assert.equal(state.follows.some(f => f.target === 'tr1'), false);
+
+  // Force delete with deleteMatches removes linked matches and their follows
+  const r2 = applyAction(state, 'deleteTournament', { id: 'tr2', force: true, deleteMatches: true });
+  assert.equal(r2.removedMatches, 1);
+  assert.equal(state.tournaments.some(t => t.id === 'tr2'), false);
+  assert.equal(state.matches.some(m => m.id === 'm2'), false);
+  assert.equal(state.follows.some(f => f.target === 'tr2' || f.target === 'm2'), false);
+
+  // Delete standalone match cleans follows
+  applyAction(state, 'deleteMatch', { id: 'm3' });
+  assert.equal(state.matches.some(m => m.id === 'm3'), false);
+  assert.equal(state.follows.some(f => f.target === 'm3'), false);
+});
+

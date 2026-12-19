@@ -26,7 +26,7 @@ function render(){
     case 'matches':page=dashboard(state,ui);break;
     case 'match':page=matchPage(state,ui,id);break;
     case 'score':page=scorerPage(state,ui,id);break;
-    case 'tournaments':page=tournamentsPage(state);break;
+    case 'tournaments':page=tournamentsPage(state,ui);break;
     case 'tournament':page=tournamentPage(state,ui,id);break;
     case 'network':page=networkPage(state,ui);break;
     case 'player':page=playerPage(state,ui,id);break;
@@ -132,7 +132,7 @@ function updateLineups(){
 }
 function updateTournament(){
   const form=modalRoot.querySelector('[data-form=createMatch]');if(!form)return;
-  const id=form.elements.tournamentId.value, t=state.tournaments.find(x=>x.id===id), teams=state.teams.filter(x=>isActive(x)&&(!t||t.teamIds.includes(x.id)));
+  const id=form.elements.tournamentId.value, t=state.tournaments.find(x=>x.id===id&&isActive(x)), teams=state.teams.filter(x=>isActive(x)&&(!t||t.teamIds.includes(x.id)));
   for(const name of ['teamAId','teamBId']) form.elements[name].innerHTML=teams.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');
   if(teams[1])form.elements.teamBId.value=teams[1].id;
   if(t){form.elements.overs.value=t.overs;form.elements.venue.value=t.venue;}
@@ -163,6 +163,10 @@ document.addEventListener('click',async e=>{
   if(action==='restoreTeam'){await act('restoreTeam',{id},{close:true,message:'Team restored.'});return;}
   if(action==='archivePlayer'){await act('archivePlayer',{id},{close:true,message:'Player archived.'});return;}
   if(action==='restorePlayer'){await act('restorePlayer',{id},{close:true,message:'Player restored.'});return;}
+  if(action==='archiveTournament'){await act('archiveTournament',{id},{close:true,message:'Tournament archived.'});return;}
+  if(action==='restoreTournament'){await act('restoreTournament',{id},{close:true,message:'Tournament restored.'});return;}
+  if(action==='archiveMatch'){await act('archiveMatch',{id},{close:true,message:'Match archived.'});return;}
+  if(action==='restoreMatch'){await act('restoreMatch',{id},{close:true,message:'Match restored.'});return;}
   if(action==='scoreRun'){
     const runs=Number(a.dataset.value);
     if((runs===4||runs===6)&&ui.trackDirection){openModal('shot',{id,runs});return;}
@@ -191,17 +195,17 @@ document.addEventListener('click',async e=>{
     const res=await act('order',{items},{close:true,message:'Demo order recorded.'});
     if(res){ui.cart={};save('cricket-cart',{});render();}return;
   }
-  const adminModals=['createTeam','editTeam','createPlayer','editPlayer','confirmDeleteTeam','confirmDeletePlayer'];
+  const adminModals=['createTeam','editTeam','createPlayer','editPlayer','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch'];
   if(adminModals.includes(action)&&!isAdmin()){
-    if(!ui.user){replaceModal('auth',{tab:'login',error:'Please sign in as an admin to manage teams and players.'});}
-    else{toast('Only an admin can add, edit, or delete teams and players.');}
+    if(!ui.user){replaceModal('auth',{tab:'login',error:'Please sign in as an admin to manage this item.'});}
+    else{toast('Only an admin can perform this action.');}
     return;
   }
   const signInModals=['createMatch','createTournament','editTournament','startMatch','openers','extra','wicket','editBall','editMatch','stream','endInnings','listing','editListing','post'];
   if(signInModals.includes(action)&&!ui.user){
     replaceModal('auth',{tab:'login',error:'Please sign in to continue.'});return;
   }
-  const modalActions=['auth','account','confirmDeleteTeam','confirmDeletePlayer','createMatch','createTeam','editTeam','createPlayer','editPlayer','createTournament','editTournament','startMatch','openers','extra','wicket','editBall','editMatch','stream','shareMatch','overlay','endInnings','listing','editListing','profile','newProfile','editProfile','post','search','cart'];
+  const modalActions=['auth','account','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch','createMatch','createTeam','editTeam','createPlayer','editPlayer','createTournament','editTournament','startMatch','openers','extra','wicket','editBall','editMatch','stream','shareMatch','overlay','endInnings','listing','editListing','profile','newProfile','editProfile','post','search','cart'];
   if(modalActions.includes(action)){
     const data={id,tournament:a.dataset.tournament,type:a.dataset.type,tab:a.dataset.tab,innings:Number(a.dataset.innings||0),index:Number(a.dataset.index||0)};
     if(ui.modal)replaceModal(action,data);else openModal(action,data);return;
@@ -254,6 +258,17 @@ document.addEventListener('submit',async e=>{
   if(type==='deletePlayer'){
     const r=await act('deletePlayer',{id:p.id},{close:true,message:'Player deleted.'});
     if(r&&route().startsWith('player/')) go('network/players');
+    return;
+  }
+  if(type==='deleteTournament'){
+    const deleteMatches=Boolean(f.has('deleteMatches'));
+    const r=await act('deleteTournament',{id:p.id,force:Boolean(f.has('force')),deleteMatches},{close:true,message:deleteMatches?'Tournament and linked matches deleted.':'Tournament deleted.'});
+    if(r&&route().startsWith('tournament/')) go('tournaments');
+    return;
+  }
+  if(type==='deleteMatch'){
+    const r=await act('deleteMatch',{id:p.id},{close:true,message:'Match deleted.'});
+    if(r&&(route().startsWith('match/')||route().startsWith('score/'))) go('matches');
     return;
   }
   if(p.date){const d=new Date(p.date);if(Number.isNaN(d.getTime())){toast('Choose a valid date.');return;}p.date=d.toISOString();}

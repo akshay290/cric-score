@@ -147,6 +147,45 @@ export function applyAction(state,type,p={}) {
     }
     state.follows=state.follows.filter(f=>f.target!==player.id);
     result={deleted:player.id,name:player.name};
+  } else if(type==='archiveTournament') {
+    const t=find(state.tournaments,p.id,'Tournament');
+    t.archivedAt=t.archivedAt||new Date().toISOString();
+    result={id:t.id,archivedAt:t.archivedAt};
+  } else if(type==='restoreTournament') {
+    const t=find(state.tournaments,p.id,'Tournament');
+    delete t.archivedAt;
+    result={id:t.id};
+  } else if(type==='deleteTournament') {
+    const idx=state.tournaments.findIndex(x=>x.id===p.id);
+    if(idx<0) throw new Error('Tournament not found.');
+    const t=state.tournaments[idx];
+    const linked=state.matches.filter(m=>m.tournamentId===t.id);
+    if(linked.length&&!p.force) throw new Error('This tournament has existing matches. Archive it to keep fixtures and scorecards intact, or confirm permanent deletion.');
+    state.tournaments.splice(idx,1);
+    if(p.deleteMatches) {
+      const removedIds=new Set(linked.map(m=>m.id));
+      state.matches=state.matches.filter(m=>!removedIds.has(m.id));
+      state.follows=state.follows.filter(f=>!removedIds.has(f.target));
+    } else {
+      for(const m of linked) m.tournamentId=null;
+    }
+    state.follows=state.follows.filter(f=>f.target!==t.id);
+    result={deleted:t.id,name:t.name,removedMatches:p.deleteMatches?linked.length:0};
+  } else if(type==='archiveMatch') {
+    const m=find(state.matches,p.id,'Match');
+    m.archivedAt=m.archivedAt||new Date().toISOString();
+    result={id:m.id,archivedAt:m.archivedAt};
+  } else if(type==='restoreMatch') {
+    const m=find(state.matches,p.id,'Match');
+    delete m.archivedAt;
+    result={id:m.id};
+  } else if(type==='deleteMatch') {
+    const idx=state.matches.findIndex(x=>x.id===p.id);
+    if(idx<0) throw new Error('Match not found.');
+    const m=state.matches[idx];
+    state.matches.splice(idx,1);
+    state.follows=state.follows.filter(f=>f.target!==m.id);
+    result={deleted:m.id};
   } else if(type==='createMatch') {
     result={id:makeMatch(state,p).id};
   } else if(type==='startMatch') {
