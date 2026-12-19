@@ -6,11 +6,11 @@
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
-    "build": "node --check server.mjs && node --check auth.mjs && node --check actions.mjs && node --check manage-data.mjs && node --check public/app.js && node --check public/forms.js && node --check public/views.js && node --check public/ui.js && node --check public/engine.js && node --check public/scorer.js && node --check public/store.js",
+    "build": "node --check server.mjs && node --check auth.mjs && node --check actions.mjs && node --check manage-data.mjs && node --check public/app.js && node --check public/forms.js && node --check public/views.js && node --check public/ui.js && node --check public/engine.js && node --check public/stats.js && node --check public/scorer.js && node --check public/store.js",
     "preview": "node server.mjs",
     "test": "node --test tests/*.test.mjs",
     "clean": "rm -rf dist server.js",
-    "lint": "node --check server.mjs && node --check auth.mjs && node --check actions.mjs && node --check manage-data.mjs && node --check public/app.js && node --check public/forms.js && node --check public/views.js && node --check public/ui.js && node --check public/engine.js && node --check public/scorer.js && node --check public/store.js"
+    "lint": "node --check server.mjs && node --check auth.mjs && node --check actions.mjs && node --check manage-data.mjs && node --check public/app.js && node --check public/forms.js && node --check public/views.js && node --check public/ui.js && node --check public/engine.js && node --check public/stats.js && node --check public/scorer.js && node --check public/store.js"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

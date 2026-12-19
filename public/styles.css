@@ -412,4 +412,15 @@ body.overlay-mode { background: transparent; }
 .account-summary > div { min-width: 0; flex: 1; }
 .account-summary b { display: flex; align-items: center; gap: 7px; font-size: 15px; }
 .account-summary small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.stats-heading { flex-wrap: wrap; gap: 12px; }
+.stats-switch { display: inline-flex; gap: 4px; padding: 4px; background: #eef0f4; border: 1px solid #e0e4e9; border-radius: 10px; }
+.stats-categories { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0 16px; }
+.stat-cat-btn { min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: #475362; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.stat-cat-btn:hover { border-color: #c8cfd8; color: var(--red); }
+.stat-cat-btn.active { background: var(--red); border-color: var(--red); color: #fff; }
+.stats-panel th.stat-highlight, .stats-panel td.stat-highlight { background: #fdf3f4; color: var(--red); font-weight: 750; }
+.stats-panel td.stat-rank { color: #758191; font-weight: 650; width: 34px; }
+.stats-empty { text-align: center; color: var(--muted); padding: 28px 14px; font-size: 13.5px; border: 1px dashed var(--line); border-radius: 10px; background: #fafbfc; }
+.stats-panel td small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
+
 

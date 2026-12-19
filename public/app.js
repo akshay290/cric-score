@@ -9,7 +9,7 @@ const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f;}catch{retu
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{}};
 let guest=read('cricket-guest',null);
 if(!guest){guest='guest-'+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2));save('cricket-guest',guest);}
-const ui={route:'',profileId:read('cricket-profile',null),actor:guest,user:null,authStatus:{adminConfigured:true,adminSetupAvailable:false},showArchived:false,matchFilter:'all',mobileMenu:false,modal:null,modalData:{},cart:read('cricket-cart',{}),trackDirection:read('cricket-direction',true)};
+const ui={route:'',profileId:read('cricket-profile',null),actor:guest,user:null,authStatus:{adminConfigured:true,adminSetupAvailable:false},showArchived:false,matchFilter:'all',statsGroup:'batting',statsCategory:'mostRuns',mobileMenu:false,modal:null,modalData:{},cart:read('cricket-cart',{}),trackDirection:read('cricket-direction',true)};
 let authToken=null, state=null, revision=-1, busy=false, toastTimer, refreshPromise=null, previousFocus=null;
 function authHeaders(extra={}){return authToken?{...extra,Authorization:'Bearer '+authToken}:{...extra};}
 function isAdmin(){return ui.user?.role==='admin';}
@@ -33,7 +33,7 @@ function render(){
     case 'team':page=teamPage(state,ui,id);break;
     case 'listing':page=listingPage(state,id,ui);break;
     case 'community':page=communityPage(state,ui);break;
-    case 'insights':page=insightsPage(state);break;
+    case 'insights':page=insightsPage(state,ui);break;
     case 'store':page=storePage(state,ui);break;
     case 'profile':page=profilePage(state,ui);break;
     case 'help':page=helpPage();break;
@@ -152,6 +152,8 @@ document.addEventListener('click',async e=>{
   if(action==='closeModal'){closeModal();return;}
   if(action==='mobileMenu'){ui.mobileMenu=!ui.mobileMenu;render();return;}
   if(action==='matchFilter'){ui.matchFilter=a.dataset.value;render();return;}
+  if(action==='statsGroup'){ui.statsGroup=a.dataset.value==='bowling'?'bowling':'batting';ui.statsCategory=ui.statsGroup==='bowling'?'mostWickets':'mostRuns';render();return;}
+  if(action==='statsCategory'){ui.statsCategory=a.dataset.value;render();return;}
   if(action==='toggleArchived'){ui.showArchived=!ui.showArchived;render();return;}
   if(action==='authTab'){replaceModal('auth',{tab:a.dataset.tab||'login'});return;}
   if(action==='logout'){

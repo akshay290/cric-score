@@ -1,4 +1,5 @@
 import { inningsState, oversText, rate, standings, eventLabel, isActive } from './engine.js';
+import { BATTING_STATS, BOWLING_STATS, computePlayerStats, rankBatting, rankBowling, formatAverage } from './stats.js';
 import { esc,icon,brand,crest,avatar,team,player,tour,match,statusPill,dateText,timeText,relativeDate,since,compName,matchCaption,button,linkBtn,empty,matchInfo,scoreLine,playerStats,chartSvg,sr,economy } from './ui.js';
 const isAdmin = ui => ui.user?.role === 'admin';
 const roleBadge = role => `<span class="role-badge role-${role==='admin'?'admin':'user'}">${role==='admin'?'Admin':'User'}</span>`;
@@ -10,14 +11,15 @@ export function header(s,ui) {
     navLink('Tournaments','tournaments',['tournaments','tournament'].includes(section))+
     drop('Network',[['Players','network/players','user'],['Teams','network/teams','users'],['Grounds','network/grounds','pin'],['Officials','network/officials','flag'],['Academies','network/academies','book'],['Clubs','network/clubs','shield']],['network','player','team','listing'].includes(section))+
     navLink('Community','community',section==='community')+
-    drop('More',[['Cricket insights','insights','chart'],['Cricket store','store','bag'],['Help centre','help','book']],['insights','store','help'].includes(section));
+    navLink('Stats','insights',section==='insights')+
+    drop('More',[['Cricket store','store','bag'],['Help centre','help','book']],['store','help'].includes(section));
   const accountBtn=user
     ? `<button class="profile-button" data-action="account" aria-label="Account menu">${avatar(user.name,27)}${esc(user.name.split(' ')[0])}${user.role==='admin'?roleBadge('admin'):''}</button>`
     : `<button class="profile-button" data-action="auth" aria-label="Sign in or sign up">Sign in</button>`;
   return `<header class="site-header"><div class="header-inner"><a class="brand" href="#matches" aria-label="CricHeroes home">${brand()}</a><nav class="desktop-nav" aria-label="Main navigation">${nav}</nav><div class="header-actions"><button class="icon-button search-button" data-action="search" aria-label="Search" title="Search (Ctrl+K)">${icon('search',21)}</button>${accountBtn}<button class="icon-button mobile-menu-button" data-action="mobileMenu" aria-label="Open navigation">${icon('menu',22)}</button></div></div><nav class="mobile-nav ${ui.mobileMenu?'open':''}">${nav}<button data-action="search" class="nav-link">Search</button>${user?`<button data-action="account" class="nav-link">Account (${esc(user.name)})</button>`:`<button data-action="auth" class="nav-link">Sign in / Sign up</button>`}</nav></header>`;
 }
 export function footer() {
-  return `<footer class="site-footer"><div class="footer-inner"><a class="footer-brand" href="#matches">${brand()}</a><span>Community cricket match centre</span><div><a href="#help">Help centre</a><a href="#insights">Insights</a><a href="#profile">My profile</a></div></div><p>Local workspace · Sample cricket data</p></footer>`;
+  return `<footer class="site-footer"><div class="footer-inner"><a class="footer-brand" href="#matches">${brand()}</a><span>Community cricket match centre</span><div><a href="#help">Help centre</a><a href="#insights">Stats</a><a href="#profile">My profile</a></div></div><p>Local workspace · Sample cricket data</p></footer>`;
 }
 function hero(s,m) {
   const info=matchInfo(s,m), current=info.current;
@@ -104,17 +106,80 @@ export function tournamentPage(s,ui,id) {
   const rows=standings(t,activeMatches,s.teams);
   const table=`<section class="panel"><div class="panel-heading"><h3>Points table</h3></div><div class="table-scroll"><table><thead><tr><th>Team</th><th>P</th><th>W</th><th>L</th><th>T</th><th>Pts</th><th>NRR</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td><span class="inline-team"><small>${i+1}</small>${crest(team(s,r.id),30)}<a href="#team/${r.id}">${esc(team(s,r.id).name)}</a></span></td><td>${r.played}</td><td>${r.wins}</td><td>${r.losses}</td><td>${r.ties}</td><td><b>${r.points}</b></td><td>${r.nrr.toFixed(3)}</td></tr>`).join('')}</tbody></table></div></section>`;
   const fixtures=`<div class="match-grid">${ms.map(m=>matchCard(s,m,ui)).join('')||empty('No fixtures','Add a match to this tournament.',button('Create match','createMatch','plus','btn btn-primary',`data-tournament="${id}"`))}</div>`;
-  const tabs=[['overview','Overview'],['fixtures','Fixtures'],['standings','Points table'],['leaders','Leaderboard']].map(([v,l])=>`<a href="#tournament/${id}/${v}" class="content-tab ${tab===v?'active':''}">${l}</a>`).join('');
-  let body=tab==='fixtures'?fixtures:tab==='standings'?table:tab==='leaders'?leaderboard(s,ms):`${table}<div class="section-heading"><h2>Fixtures</h2></div>${fixtures}`;
+  const tabs=[['overview','Overview'],['fixtures','Fixtures'],['standings','Points table'],['stats','Stats']].map(([v,l])=>`<a href="#tournament/${id}/${v}" class="content-tab ${(tab===v||(v==='stats'&&tab==='leaders'))?'active':''}">${l}</a>`).join('');
+  let body=tab==='fixtures'?fixtures:tab==='standings'?table:(tab==='stats'||tab==='leaders')?statsSection(s,ms,ui,t.name):`${table}<div class="section-heading"><h2>Fixtures</h2></div>${fixtures}`;
   const adminActions=admin?`${arch?button('Restore tournament','restoreTournament','check','btn btn-outline',`data-id="${id}"`):button('Archive','archiveTournament','','btn btn-outline',`data-id="${id}"`)}${button('Delete tournament','confirmDeleteTournament','','btn btn-danger-outline',`data-id="${id}"`)}`:'';
   const actions=`<div class="panel-actions">${button('Edit tournament','editTournament','edit','btn btn-outline',`data-id="${id}"`)}${button('Add match','createMatch','plus','btn btn-primary',`data-tournament="${id}"`)}${adminActions}</div>`;
   return `<main class="main-wrap"><a class="back-link" href="#tournaments">${icon('back',16)}All tournaments</a>${heading(arch?'TOURNAMENT · ARCHIVED':'TOURNAMENT',t.name,t.city+' · '+t.teamIds.length+' teams · '+t.overs+' overs',actions)}<div class="content-tabs">${tabs}</div><div class="stack">${body}</div></main>`;
 }
-function leaderboard(s,ms=s.matches) {
-  const ids=new Set();
-  ms.forEach(m=>(m.innings||[]).forEach((_,i)=>{const st=inningsState(m,i,s.teams);Object.values(st.batting).filter(b=>b.balls||b.runs).forEach(b=>ids.add(b.id));Object.values(st.bowling).filter(b=>b.balls||b.wickets).forEach(b=>ids.add(b.id));}));
-  const stats=[...ids].map(id=>{let runs=0,wickets=0,balls=0;ms.forEach(m=>(m.innings||[]).forEach((_,i)=>{const st=inningsState(m,i,s.teams);runs+=st.batting[id]?.runs||0;wickets+=st.bowling[id]?.wickets||0;balls+=st.batting[id]?.balls||0;}));return {id,runs,wickets,balls};}).sort((a,b)=>b.runs-a.runs||b.wickets-a.wickets);
-  return `<section class="panel"><div class="panel-heading"><h3>Player leaderboard</h3></div><div class="table-scroll"><table><thead><tr><th>Player</th><th>Runs</th><th>Balls</th><th>Wickets</th></tr></thead><tbody>${stats.slice(0,20).map(r=>`<tr><td><a href="#player/${r.id}">${esc(player(s,r.id))}</a></td><td><b>${r.runs}</b></td><td>${r.balls}</td><td>${r.wickets}</td></tr>`).join('')||'<tr><td colspan="4">No player statistics yet.</td></tr>'}</tbody></table></div></section>`;
+function statsSection(s,ms=s.matches,ui={},scopeLabel='All matches') {
+  const group=ui.statsGroup==='bowling'?'bowling':'batting';
+  const list=group==='bowling'?BOWLING_STATS:BATTING_STATS;
+  const fallback=list[0].id;
+  const category=list.some(x=>x.id===ui.statsCategory)?ui.statsCategory:fallback;
+  const meta=list.find(x=>x.id===category)||list[0];
+  const { batting, bowling }=computePlayerStats(ms,s.teams,s.players);
+  const rows=group==='bowling'?rankBowling(bowling,category):rankBatting(batting,category);
+
+  const groupSwitch=`<div class="stats-switch" role="tablist" aria-label="Stats group">
+    <button type="button" role="tab" aria-selected="${group==='batting'}" class="filter-tab ${group==='batting'?'active':''}" data-action="statsGroup" data-value="batting">Batting (${BATTING_STATS.length})</button>
+    <button type="button" role="tab" aria-selected="${group==='bowling'}" class="filter-tab ${group==='bowling'?'active':''}" data-action="statsGroup" data-value="bowling">Bowling (${BOWLING_STATS.length})</button>
+  </div>`;
+  const chips=`<div class="stats-categories" role="tablist" aria-label="${group==='batting'?'Batting stats':'Bowling stats'}">${list.map(item=>`<button type="button" role="tab" aria-selected="${item.id===category}" class="stat-cat-btn ${item.id===category?'active':''}" data-action="statsCategory" data-value="${item.id}">${esc(item.label)}</button>`).join('')}</div>`;
+
+  const hi=key=>meta.primary===key?' class="stat-highlight"':'';
+  let tableHtml='';
+  if(group==='batting') {
+    if(!rows.length) tableHtml=`<div class="stats-empty">${esc(meta.empty)}</div>`;
+    else {
+      const bodyRows=rows.slice(0,25).map((r,i)=>`<tr>
+        <td class="stat-rank">${i+1}</td>
+        <td><a href="#player/${r.id}">${esc(r.name)}</a>${r.teamShort?`<small>${esc(r.teamShort)}</small>`:''}</td>
+        <td>${r.matches}</td>
+        <td>${r.innings}</td>
+        <td${hi('runs')}>${r.runs}</td>
+        <td${hi('highest')}>${esc(r.highestText)}</td>
+        <td${hi('average')}>${formatAverage(r.average)}</td>
+        <td${hi('strikeRate')}>${r.strikeRate.toFixed(1)}</td>
+        <td${hi('hundreds')}>${r.hundreds}</td>
+        <td${hi('fifties')}>${r.fifties}</td>
+        <td${hi('nineties')}>${r.nineties}</td>
+        <td${hi('fours')}>${r.fours}</td>
+        <td${hi('sixes')}>${r.sixes}</td>
+      </tr>`).join('');
+      tableHtml=`<div class="table-scroll"><table><thead><tr>
+        <th>#</th><th>Player</th><th>Mat</th><th>Inns</th>
+        <th${hi('runs')}>Runs</th><th${hi('highest')}>HS</th><th${hi('average')}>Avg</th><th${hi('strikeRate')}>SR</th>
+        <th${hi('hundreds')}>100s</th><th${hi('fifties')}>50s</th><th${hi('nineties')}>90s</th>
+        <th${hi('fours')}>4s</th><th${hi('sixes')}>6s</th>
+      </tr></thead><tbody>${bodyRows}</tbody></table></div>`;
+    }
+  } else {
+    if(!rows.length) tableHtml=`<div class="stats-empty">${esc(meta.empty)}</div>`;
+    else {
+      const bodyRows=rows.slice(0,25).map((r,i)=>`<tr>
+        <td class="stat-rank">${i+1}</td>
+        <td><a href="#player/${r.id}">${esc(r.name)}</a>${r.teamShort?`<small>${esc(r.teamShort)}</small>`:''}</td>
+        <td>${r.matches}</td>
+        <td>${r.innings}</td>
+        <td>${esc(r.overs)}</td>
+        <td>${r.runs}</td>
+        <td${hi('wickets')}>${r.wickets}</td>
+        <td${hi('bestFigures')}>${esc(r.bestFiguresText)}</td>
+        <td${hi('average')}>${formatAverage(r.average)}</td>
+        <td${hi('economy')}>${formatAverage(r.economy)}</td>
+        <td${hi('strikeRate')}>${formatAverage(r.strikeRate)}</td>
+        <td${hi('fiveWickets')}>${r.fiveWickets}</td>
+      </tr>`).join('');
+      tableHtml=`<div class="table-scroll"><table><thead><tr>
+        <th>#</th><th>Player</th><th>Mat</th><th>Inns</th><th>O</th><th>R</th>
+        <th${hi('wickets')}>Wkts</th><th${hi('bestFigures')}>BBI</th><th${hi('average')}>Avg</th>
+        <th${hi('economy')}>Econ</th><th${hi('strikeRate')}>SR</th><th${hi('fiveWickets')}>5W</th>
+      </tr></thead><tbody>${bodyRows}</tbody></table></div>`;
+    }
+  }
+
+  return `<section class="panel stats-panel"><div class="panel-heading stats-heading"><div><div class="eyebrow">${esc(scopeLabel.toUpperCase())}</div><h3>${esc(meta.label)}</h3></div>${groupSwitch}</div>${chips}${tableHtml}</section>`;
 }
 export function isFollowing(s,ui,target) {return s.follows.some(f=>f.actor===ui.actor&&f.target===target);}
 const followBtn=(s,ui,id)=>button(isFollowing(s,ui,id)?'Following':'Follow','follow',isFollowing(s,ui,id)?'check':'plus','btn btn-small btn-outline',`data-id="${esc(id)}"`);
@@ -180,12 +245,12 @@ export function listingPage(s,id,ui={}) {
 export function communityPage(s,ui) {
   return `<main class="main-wrap narrow-wrap">${heading('CRICKET COMMUNITY','Community','Share match updates and celebrate your cricket community.',button('Write a post','post','plus'))}<div class="stack">${s.posts.map(p=>`<article class="panel post-card"><div class="post-header">${avatar(p.author,44)}<div><b>${esc(p.author)}</b><small>${since(p.date)}</small></div></div><p>${esc(p.text)}</p><button class="like-button ${p.likes.includes(ui.actor)?'liked':''}" data-action="like" data-id="${p.id}">${icon('heart',17)} ${p.likes.length} ${p.likes.length===1?'cheer':'cheers'}</button></article>`).join('')||empty('No posts yet','Share the first update.')}</div></main>`;
 }
-export function insightsPage(s) {
+export function insightsPage(s,ui={}) {
   const activeMatches=s.matches.filter(isActive);
   const live=activeMatches.filter(m=>m.status==='live').length, done=activeMatches.filter(m=>m.status==='completed').length;
   const totals=activeMatches.flatMap(m=>(m.innings||[]).map((_,i)=>inningsState(m,i,s.teams)));
   const runs=totals.reduce((a,b)=>a+b.runs,0), wickets=totals.reduce((a,b)=>a+b.wickets,0);
-  return `<main class="main-wrap">${heading('ANALYTICS','Cricket insights','Explore performance across your match centre.')}<div class="stat-grid">${[['Live matches',live],['Completed',done],['Runs scored',runs],['Wickets',wickets]].map(([l,v])=>`<div class="stat-box"><small>${l}</small><strong>${v}</strong></div>`).join('')}</div>${leaderboard(s,activeMatches)}</main>`;
+  return `<main class="main-wrap">${heading('OVERALL STATS','Stats','Batting and bowling records across all active matches and tournaments.')}<div class="stat-grid">${[['Live matches',live],['Completed',done],['Runs scored',runs],['Wickets',wickets]].map(([l,v])=>`<div class="stat-box"><small>${l}</small><strong>${v}</strong></div>`).join('')}</div>${statsSection(s,activeMatches,ui,'Overall')}</main>`;
 }
 export function profilePage(s,ui) {
   const u=ui.user;
