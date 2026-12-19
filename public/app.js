@@ -12,8 +12,8 @@ if(!guest){guest='guest-'+(globalThis.crypto?.randomUUID?.()||Math.random().toSt
 const isStandaloneMode=()=>window.matchMedia?.('(display-mode: standalone)').matches||navigator.standalone===true;
 const isIOSDevice=()=>/iphone|ipad|ipod/i.test(navigator.userAgent||'');
 const pushSupported=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
-const ui={route:'',profileId:read('cricket-profile',null),actor:guest,user:null,authStatus:{adminConfigured:true,adminSetupAvailable:false},showArchived:false,matchFilter:'all',statsGroup:'batting',statsCategory:'mostRuns',mobileMenu:false,modal:null,modalData:{},cart:read('cricket-cart',{}),trackDirection:read('cricket-direction',true),pwa:{installed:isStandaloneMode(),canInstall:false,isIOS:isIOSDevice(),pushSupported:pushSupported(),subscribed:false}};
-let deferredInstallPrompt=null, swRegistration=null, authToken=null, state=null, revision=-1, busy=false, toastTimer, refreshPromise=null, previousFocus=null;
+const ui={route:'',profileId:read('cricket-profile',null),actor:guest,user:null,adminUsers:null,adminUsersError:'',authStatus:{adminConfigured:true,adminSetupAvailable:false},showArchived:false,matchFilter:'all',statsGroup:'batting',statsCategory:'mostRuns',mobileMenu:false,modal:null,modalData:{},cart:read('cricket-cart',{}),trackDirection:read('cricket-direction',true),pwa:{installed:isStandaloneMode(),canInstall:false,isIOS:isIOSDevice(),pushSupported:pushSupported(),subscribed:false}};
+let deferredInstallPrompt=null, swRegistration=null, authToken=null, state=null, revision=-1, busy=false, toastTimer, refreshPromise=null, previousFocus=null, adminPollTimer=null;
 const offlineBanner=document.querySelector('#offline-banner');
 function updateOfflineBanner(){if(offlineBanner) offlineBanner.hidden=navigator.onLine!==false;}
 function urlBase64ToUint8Array(base64String){const padding='='.repeat((4-base64String.length%4)%4);const base64=(base64String+padding).replace(/-/g,'+').replace(/_/g,'/');const raw=atob(base64);const arr=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++) arr[i]=raw.charCodeAt(i);return arr;}
@@ -45,13 +45,48 @@ async function subscribePush(){
     if(!keyRes.ok) throw new Error('Could not load push configuration.');
     const { publicKey }=await keyRes.json();
     const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(publicKey)});
-    const saveRes=await fetch('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub.toJSON())});
+    const saveRes=await fetch('/api/push/subscribe',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(sub.toJSON())});
     if(!saveRes.ok){const err=await saveRes.json().catch(()=>({}));throw new Error(err.error||'Could not enable notifications.');}
     ui.pwa.subscribed=true;
+    if(isAdmin()) loadAdminUsers();
     if(ui.modal==='pwaModal') replaceModal('pwaModal');
     render();
-    toast('Live match alerts enabled!');
+    toast(isAdmin()?'Live match & login alerts enabled!':'Live match alerts enabled!');
   }catch(e){toast(e.message||'Could not enable notifications.');}
+}
+async function syncPushIdentity(){
+  if(!pushSupported()) return;
+  try{
+    const reg=swRegistration||await navigator.serviceWorker.ready;
+    swRegistration=reg;
+    const sub=await reg.pushManager.getSubscription();
+    if(!sub) return;
+    await fetch('/api/push/subscribe',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(sub.toJSON())});
+  }catch{}
+}
+async function loadAdminUsers(showToast=false){
+  if(!isAdmin()){ui.adminUsers=null;ui.adminUsersError='';return;}
+  try{
+    const r=await fetch('/api/admin/active-users',{headers:authHeaders()});
+    if(!r.ok){
+      const err=await r.json().catch(()=>({}));
+      ui.adminUsersError=err.error||'Could not load logged-in users.';
+      render();return;
+    }
+    ui.adminUsers=await r.json();
+    ui.adminUsersError='';
+    if(route().split('/')[0]==='profile') render();
+    if(showToast) toast('Active users updated.');
+  }catch{
+    ui.adminUsersError='Unable to load logged-in users.';
+    if(route().split('/')[0]==='profile') render();
+  }
+}
+function syncAdminPoll(){
+  clearInterval(adminPollTimer);adminPollTimer=null;
+  if(isAdmin()&&route().split('/')[0]==='profile'){
+    adminPollTimer=setInterval(()=>{if(isAdmin()&&route().split('/')[0]==='profile'&&!document.hidden) loadAdminUsers();},15000);
+  }
 }
 async function unsubscribePush(){
   try{
@@ -146,7 +181,7 @@ function showAuthError(message){
   const el=modalRoot.querySelector('[data-auth-error]');
   if(el){el.textContent=message;el.hidden=false;}else toast(message);
 }
-window.addEventListener('hashchange',()=>{closeModal();ui.mobileMenu=false;render();window.scrollTo(0,0);});
+window.addEventListener('hashchange',()=>{closeModal();ui.mobileMenu=false;if(isAdmin()&&route().split('/')[0]==='profile') loadAdminUsers();syncAdminPoll();render();window.scrollTo(0,0);});
 async function act(type,payload={},opts={}){
   if(busy) return null;
   busy=true;
@@ -177,6 +212,10 @@ async function submitAuth(endpoint,payload,successMessage){
     authToken=data.token||null;
     ui.user=data.user||null;
     ui.authStatus={adminConfigured:Boolean(data.adminConfigured),adminSetupAvailable:Boolean(data.adminSetupAvailable),envAdminActive:Boolean(data.envAdminActive)};
+    await syncPushIdentity();
+    if(isAdmin()) await loadAdminUsers();
+    else {ui.adminUsers=null;ui.adminUsersError='';}
+    syncAdminPoll();
     closeModal();
     render();
     toast(successMessage);
@@ -245,9 +284,18 @@ document.addEventListener('click',async e=>{
   if(action==='pushTest'){await testPush();return;}
   if(action==='toggleArchived'){ui.showArchived=!ui.showArchived;render();return;}
   if(action==='authTab'){replaceModal('auth',{tab:a.dataset.tab||'login'});return;}
+  if(action==='refreshAdminUsers'){await loadAdminUsers(true);return;}
   if(action==='logout'){
-    try{await fetch('/api/auth/logout',{method:'POST',headers:authHeaders()});}catch{}
-    authToken=null;ui.user=null;ui.showArchived=false;
+    let pushEndpoint=null;
+    try{
+      if(pushSupported()){
+        const reg=swRegistration||await navigator.serviceWorker.ready;
+        const sub=await reg.pushManager.getSubscription();
+        pushEndpoint=sub?.endpoint||null;
+      }
+    }catch{}
+    try{await fetch('/api/auth/logout',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({pushEndpoint})});}catch{}
+    authToken=null;ui.user=null;ui.adminUsers=null;ui.adminUsersError='';ui.showArchived=false;syncAdminPoll();
     closeModal();render();toast('Signed out.');return;
   }
   if(action==='archiveTeam'){await act('archiveTeam',{id},{close:true,message:'Team archived.'});return;}

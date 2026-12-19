@@ -32,13 +32,20 @@ export function createPushStore(db, env = {}, sender = null) {
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       endpoint TEXT PRIMARY KEY,
       keys_json TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      user_id TEXT
     );
   `);
 
+  const subCols = db.prepare('PRAGMA table_info(push_subscriptions)').all();
+  if (!subCols.some(c => c.name === 'user_id')) {
+    db.exec('ALTER TABLE push_subscriptions ADD COLUMN user_id TEXT');
+  }
+
   const readConfig = db.prepare('SELECT value FROM push_config WHERE key = ?');
   const writeConfig = db.prepare('INSERT OR REPLACE INTO push_config (key, value) VALUES (?, ?)');
-  const upsertSub = db.prepare('INSERT OR REPLACE INTO push_subscriptions (endpoint, keys_json, created_at) VALUES (?, ?, ?)');
+  const upsertSub = db.prepare('INSERT OR REPLACE INTO push_subscriptions (endpoint, keys_json, created_at, user_id) VALUES (?, ?, ?, ?)');
+  const clearSubUser = db.prepare('UPDATE push_subscriptions SET user_id = NULL WHERE endpoint = ? AND user_id = ?');
   const removeSub = db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?');
   const listSubs = db.prepare('SELECT endpoint, keys_json FROM push_subscriptions');
   const countSubs = db.prepare('SELECT COUNT(*) AS count FROM push_subscriptions');
@@ -70,6 +77,31 @@ export function createPushStore(db, env = {}, sender = null) {
         TTL: 3600,
       }));
 
+  async function sendToRows(rows, payload) {
+    if (!rows.length) return { sent: 0, failed: 0, pruned: 0 };
+    const body = JSON.stringify(payload);
+    let sent = 0;
+    let failed = 0;
+    let pruned = 0;
+    await Promise.all(
+      rows.map(async row => {
+        const sub = { endpoint: row.endpoint, keys: JSON.parse(row.keys_json) };
+        try {
+          await sendFn(sub, body);
+          sent++;
+        } catch (err) {
+          if (err?.statusCode === 404 || err?.statusCode === 410) {
+            removeSub.run(row.endpoint);
+            pruned++;
+          } else {
+            failed++;
+          }
+        }
+      }),
+    );
+    return { sent, failed, pruned };
+  }
+
   return {
     getPublicKey() {
       return publicKey;
@@ -77,10 +109,29 @@ export function createPushStore(db, env = {}, sender = null) {
     subscriberCount() {
       return Number(countSubs.get()?.count || 0);
     },
-    saveSubscription(raw) {
+    adminSubscriberCount() {
+      try {
+        const row = db.prepare(`
+          SELECT COUNT(*) AS count
+          FROM push_subscriptions ps
+          JOIN users u ON u.id = ps.user_id
+          WHERE u.role = 'admin'
+        `).get();
+        return Number(row?.count || 0);
+      } catch {
+        return 0;
+      }
+    },
+    saveSubscription(raw, userId = null) {
       const sub = validateSubscription(raw);
-      upsertSub.run(sub.endpoint, JSON.stringify(sub.keys), new Date().toISOString());
+      const cleanUserId = typeof userId === 'string' && userId.trim() ? userId.trim() : null;
+      upsertSub.run(sub.endpoint, JSON.stringify(sub.keys), new Date().toISOString(), cleanUserId);
       return { ok: true, count: Number(countSubs.get()?.count || 0) };
+    },
+    clearSubscriptionUser(endpoint, userId) {
+      const cleanEndpoint = String(endpoint || '').trim();
+      const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
+      if (cleanEndpoint && cleanUserId) clearSubUser.run(cleanEndpoint, cleanUserId);
     },
     removeSubscription(endpoint) {
       const clean = String(endpoint || '').trim();
@@ -101,29 +152,20 @@ export function createPushStore(db, env = {}, sender = null) {
       }
     },
     async broadcast(payload) {
-      const rows = listSubs.all();
-      if (!rows.length) return { sent: 0, failed: 0, pruned: 0 };
-      const body = JSON.stringify(payload);
-      let sent = 0;
-      let failed = 0;
-      let pruned = 0;
-      await Promise.all(
-        rows.map(async row => {
-          const sub = { endpoint: row.endpoint, keys: JSON.parse(row.keys_json) };
-          try {
-            await sendFn(sub, body);
-            sent++;
-          } catch (err) {
-            if (err?.statusCode === 404 || err?.statusCode === 410) {
-              removeSub.run(row.endpoint);
-              pruned++;
-            } else {
-              failed++;
-            }
-          }
-        }),
-      );
-      return { sent, failed, pruned };
+      return sendToRows(listSubs.all(), payload);
+    },
+    async broadcastToAdmins(payload) {
+      try {
+        const rows = db.prepare(`
+          SELECT ps.endpoint, ps.keys_json
+          FROM push_subscriptions ps
+          JOIN users u ON u.id = ps.user_id
+          WHERE u.role = 'admin'
+        `).all();
+        return await sendToRows(rows, payload);
+      } catch {
+        return { sent: 0, failed: 0, pruned: 0 };
+      }
     },
   };
 }

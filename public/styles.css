@@ -457,9 +457,30 @@ body.overlay-mode { background: transparent; }
 .pwa-status { display: flex; align-items: center; gap: 8px; padding: 11px 13px; border-radius: 10px; font-size: 13.5px; font-weight: 600; }
 .pwa-ok { background: #eef9f1; border: 1px solid #c3e6cb; color: #1f6b36; }
 .pwa-modal-footer { justify-content: flex-end; }
+.admin-users-panel { margin-bottom: 18px; display: grid; gap: 12px; }
+.admin-users-panel .panel-heading { margin-bottom: 2px; }
+.admin-user-stats { margin-bottom: 4px; }
+.admin-alert-note { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.active-users-list, .recent-logins-list { display: grid; gap: 8px; }
+.active-user-row { display: flex; align-items: center; flex-wrap: wrap; gap: 11px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 11px; background: #fafbfc; }
+.active-user-copy { flex: 1; min-width: 150px; }
+.active-user-copy b { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14px; }
+.active-user-copy small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.active-user-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; text-align: right; }
+.active-user-meta small { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.online-pill { display: inline-flex; align-items: center; gap: 5px; background: #eaf7ee; border: 1px solid #c3e6cb; color: #1f6b36; font-size: 11px; font-weight: 750; padding: 2px 8px; border-radius: 999px; }
+.online-pill i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #269447; }
+.recent-login-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 9px 11px; border-bottom: 1px solid #edf0f3; font-size: 13px; }
+.recent-login-copy { flex: 1; min-width: 140px; }
+.recent-login-copy small { display: block; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+.recent-login-time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.login-event-tag { display: inline-flex; align-items: center; border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 750; white-space: nowrap; }
+.tag-signup { background: #fdebec; color: #a9232e; }
+.tag-login { background: #edf3fc; color: #345a8a; }
 @media (max-width: 760px) {
   .stats-switch { width: 100%; max-width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats-switch .filter-tab { width: 100%; text-align: center; }
+  .active-user-meta { align-items: flex-start; text-align: left; width: 100%; padding-left: 49px; }
 }
 
 

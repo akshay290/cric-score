@@ -85,6 +85,14 @@ const server = createServer(async (req, res) => {
     try {
       const payload = await readJson(req, 16000);
       const session = await authStore.signup(payload, clientRateKey(req));
+      if (session.user?.role !== 'admin') {
+        pushStore.broadcastToAdmins({
+          title: 'New user signed up!',
+          body: `${session.user.name} (${session.user.email}) just joined and logged in.`,
+          url: '/#profile',
+          tag: `admin-login-${session.user.id}`,
+        }).catch(() => {});
+      }
       return send(res, 201, { ...session, ...authStore.status() });
     } catch (e) {
       return send(res, e.status || 400, { error: e.message || 'Could not create account.' });
@@ -103,14 +111,41 @@ const server = createServer(async (req, res) => {
     try {
       const payload = await readJson(req, 16000);
       const session = await authStore.login(payload, clientRateKey(req));
+      if (session.user?.role !== 'admin') {
+        pushStore.broadcastToAdmins({
+          title: 'User logged in',
+          body: `${session.user.name} (${session.user.email}) just signed in.`,
+          url: '/#profile',
+          tag: `admin-login-${session.user.id}`,
+        }).catch(() => {});
+      }
       return send(res, 200, { ...session, ...authStore.status() });
     } catch (e) {
       return send(res, e.status || 401, { error: e.message || 'Unable to sign in.' });
     }
   }
   if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
+    const user = authStore.getUserFromHeader(req.headers.authorization);
+    try {
+      const payload = await readJson(req, 8000);
+      if (user && payload?.pushEndpoint) {
+        pushStore.clearSubscriptionUser(payload.pushEndpoint, user.id);
+      }
+    } catch {}
     authStore.revokeHeader(req.headers.authorization);
     return send(res, 200, { ok: true });
+  }
+
+  // Admin-only active user tracking endpoint
+  if (url.pathname === '/api/admin/active-users' && req.method === 'GET') {
+    const user = authStore.getUserFromHeader(req.headers.authorization);
+    if (!user) return send(res, 401, { error: 'Please sign in as an admin to view active users.' });
+    if (user.role !== 'admin') return send(res, 403, { error: 'Only an admin can view logged-in users.' });
+    return send(res, 200, {
+      ...authStore.listActiveSessions(),
+      adminAlertSubscribers: pushStore.adminSubscriberCount(),
+      serverTime: new Date().toISOString(),
+    });
   }
 
   // Web Push notification endpoints (free VAPID, no Play Store required)
@@ -122,8 +157,9 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === '/api/push/subscribe' && req.method === 'POST') {
     try {
+      const user = authStore.getUserFromHeader(req.headers.authorization);
       const payload = await readJson(req, 16000);
-      const saved = pushStore.saveSubscription(payload);
+      const saved = pushStore.saveSubscription(payload, user?.id || null);
       return send(res, 201, saved);
     } catch (e) {
       return send(res, e.status || 400, { error: e.message || 'Could not enable notifications.' });

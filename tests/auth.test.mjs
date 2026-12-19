@@ -193,3 +193,31 @@ test('admin archive, restore, and delete actions handle tournaments and matches 
   assert.equal(state.follows.some(f => f.target === 'g1'), false);
 });
 
+test('listActiveSessions tracks logged-in users, devices, recent logins, and omits sensitive fields', async () => {
+  const { auth } = makeAuthDb();
+  const admin = await auth.setupAdmin({ name: 'Boss', email: 'boss@club.com', password: 'BossPassword1!' });
+  const m1 = await auth.signup({ name: 'Akshay', email: 'akshay@club.com', password: 'PlayerPassword1!' });
+  const m1Second = await auth.login({ email: 'akshay@club.com', password: 'PlayerPassword1!' });
+
+  let snapshot = auth.listActiveSessions();
+  assert.equal(snapshot.activeUsers.length, 2);
+  assert.equal(snapshot.totalSessions, 3);
+  const akshayRow = snapshot.activeUsers.find(u => u.id === m1.user.id);
+  assert.equal(akshayRow.sessionCount, 2);
+  assert.equal(akshayRow.password_hash, undefined);
+  assert.equal(akshayRow.token_hash, undefined);
+  assert.equal(snapshot.recentLogins[0].eventType, 'login');
+  assert.equal(snapshot.recentLogins[1].eventType, 'signup');
+  assert.ok(snapshot.activeUsers.some(u => u.id === admin.user.id));
+
+  // Logging out one device keeps the other active
+  auth.revokeHeader('Bearer ' + m1.token);
+  snapshot = auth.listActiveSessions();
+  assert.equal(snapshot.activeUsers.find(u => u.id === m1.user.id).sessionCount, 1);
+
+  // Logging out remaining device removes user from currently logged-in list
+  auth.revokeHeader('Bearer ' + m1Second.token);
+  snapshot = auth.listActiveSessions();
+  assert.equal(snapshot.activeUsers.some(u => u.id === m1.user.id), false);
+  assert.equal(snapshot.activeUsers.length, 1);
+});

@@ -144,9 +144,22 @@ export function createAuthStore(db, env = process.env) {
       user_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       expires_at INTEGER NOT NULL,
+      last_seen_at TEXT,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS login_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      created_at TEXT NOT NULL,
       FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
     );
   `);
+
+  const sessionCols = db.prepare('PRAGMA table_info(sessions)').all();
+  if (!sessionCols.some(c => c.name === 'last_seen_at')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN last_seen_at TEXT');
+  }
 
   const qCountAdmins = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'");
   const qFindUserByEmail = db.prepare('SELECT * FROM users WHERE email = ?');
@@ -158,13 +171,48 @@ export function createAuthStore(db, env = process.env) {
     'UPDATE users SET role = ?, password_hash = ?, name = ? WHERE id = ?'
   );
   const qInsertSession = db.prepare(
-    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
+    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)'
   );
+  const qTouchSession = db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?');
   const qGetSession = db.prepare(
     'SELECT u.* , s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?'
   );
   const qDeleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const qDeleteExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+  const qInsertLoginEvent = db.prepare('INSERT INTO login_events (user_id, event_type, created_at) VALUES (?, ?, ?)');
+  const qPruneLoginEvents = db.prepare(
+    'DELETE FROM login_events WHERE id NOT IN (SELECT id FROM login_events ORDER BY id DESC LIMIT 100)'
+  );
+  const qListActiveSessions = db.prepare(`
+    SELECT
+      u.id,
+      u.name,
+      u.email,
+      u.role,
+      u.city,
+      COUNT(s.token_hash) AS session_count,
+      MIN(s.created_at) AS signed_in_at,
+      MAX(COALESCE(s.last_seen_at, s.created_at)) AS last_seen_at
+    FROM sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.expires_at > ?
+    GROUP BY u.id
+    ORDER BY last_seen_at DESC
+  `);
+  const qListRecentLogins = db.prepare(`
+    SELECT
+      e.id,
+      e.user_id,
+      e.event_type,
+      e.created_at,
+      u.name,
+      u.email,
+      u.role
+    FROM login_events e
+    JOIN users u ON u.id = e.user_id
+    ORDER BY e.id DESC
+    LIMIT 20
+  `);
   const qListUsers = db.prepare('SELECT id, name, email, role, city, player_id, created_at FROM users ORDER BY created_at ASC');
 
   // Simple in-memory rate limiter for auth endpoints
@@ -211,12 +259,20 @@ export function createAuthStore(db, env = process.env) {
     };
   }
 
-  function issueSession(userId) {
+  function recordLoginEvent(userId, eventType) {
+    const cleanType = eventType === 'signup' ? 'signup' : 'login';
+    qInsertLoginEvent.run(userId, cleanType, new Date().toISOString());
+    qPruneLoginEvents.run();
+  }
+
+  function issueSession(userId, eventType = 'login') {
     const now = Date.now();
+    const iso = new Date(now).toISOString();
     qDeleteExpired.run(now);
     const token = randomBytes(32).toString('base64url');
     const tokenHash = hashToken(token);
-    qInsertSession.run(tokenHash, userId, new Date(now).toISOString(), now + SESSION_TTL_MS);
+    qInsertSession.run(tokenHash, userId, iso, now + SESSION_TTL_MS, iso);
+    recordLoginEvent(userId, eventType);
     return token;
   }
 
@@ -227,10 +283,12 @@ export function createAuthStore(db, env = process.env) {
     const tokenHash = hashToken(match[1]);
     const row = qGetSession.get(tokenHash);
     if (!row) return null;
-    if (Number(row.expires_at) <= Date.now()) {
+    const now = Date.now();
+    if (Number(row.expires_at) <= now) {
       qDeleteSession.run(tokenHash);
       return null;
     }
+    qTouchSession.run(new Date(now).toISOString(), tokenHash);
     return publicUser(row);
   }
 
@@ -261,7 +319,7 @@ export function createAuthStore(db, env = process.env) {
     // Self-registration always receives the non-privileged 'user' role.
     qInsertUser.run(id, name, email, passwordHash, 'user', city, null, createdAt);
     const user = publicUser(qFindUserById.get(id));
-    const token = issueSession(id);
+    const token = issueSession(id, 'signup');
     return { user, token };
   }
 
@@ -294,7 +352,7 @@ export function createAuthStore(db, env = process.env) {
       throw err;
     }
     const user = publicUser(qFindUserById.get(id));
-    const token = issueSession(id);
+    const token = issueSession(id, 'signup');
     return { user, token };
   }
 
@@ -346,6 +404,32 @@ export function createAuthStore(db, env = process.env) {
     return qListUsers.all().map(publicUser);
   }
 
+  function listActiveSessions() {
+    const now = Date.now();
+    qDeleteExpired.run(now);
+    const activeUsers = qListActiveSessions.all(now).map(r => ({
+      id: r.id,
+      name: r.name,
+      email: r.email,
+      role: r.role === 'admin' ? 'admin' : 'user',
+      city: r.city || '',
+      sessionCount: Number(r.session_count || 0),
+      signedInAt: r.signed_in_at,
+      lastSeenAt: r.last_seen_at,
+    }));
+    const totalSessions = activeUsers.reduce((sum, u) => sum + u.sessionCount, 0);
+    const recentLogins = qListRecentLogins.all().map(r => ({
+      id: Number(r.id),
+      userId: r.user_id,
+      name: r.name,
+      email: r.email,
+      role: r.role === 'admin' ? 'admin' : 'user',
+      eventType: r.event_type === 'signup' ? 'signup' : 'login',
+      createdAt: r.created_at,
+    }));
+    return { activeUsers, totalSessions, recentLogins };
+  }
+
   return {
     hasAdmin,
     status,
@@ -355,5 +439,6 @@ export function createAuthStore(db, env = process.env) {
     setupAdmin,
     login,
     listUsers,
+    listActiveSessions,
   };
 }

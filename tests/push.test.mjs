@@ -122,3 +122,37 @@ test('buildMatchNotifications triggers on start, wickets, milestones, and result
   assert.equal(resultAlerts.length, 1);
   assert.equal(resultAlerts[0].body, 'Team Khushbu won by 10 runs');
 });
+
+test('broadcastToAdmins delivers alerts strictly to admin-linked subscriptions and clears on logout', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT NOT NULL);
+    INSERT INTO users (id, role) VALUES ('u-admin', 'admin'), ('u-member', 'user');
+  `);
+  const delivered = [];
+  const store = createPushStore(db, {}, async (sub, body) => {
+    delivered.push({ endpoint: sub.endpoint, payload: JSON.parse(body) });
+  });
+
+  store.saveSubscription(makeValidSub('https://push.example.com/admin'), 'u-admin');
+  store.saveSubscription(makeValidSub('https://push.example.com/member'), 'u-member');
+  store.saveSubscription(makeValidSub('https://push.example.com/anon'), null);
+
+  assert.equal(store.subscriberCount(), 3);
+  assert.equal(store.adminSubscriberCount(), 1);
+
+  const stats = await store.broadcastToAdmins({ title: 'User logged in', body: 'Member signed in.' });
+  assert.equal(stats.sent, 1);
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].endpoint, 'https://push.example.com/admin');
+
+  // Regular user cannot unlink admin's push subscription
+  store.clearSubscriptionUser('https://push.example.com/admin', 'u-member');
+  assert.equal(store.adminSubscriberCount(), 1);
+
+  // Admin logout unlinks only the admin's subscription
+  store.clearSubscriptionUser('https://push.example.com/admin', 'u-admin');
+  assert.equal(store.adminSubscriberCount(), 0);
+  assert.equal(store.subscriberCount(), 3);
+});
+

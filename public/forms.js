@@ -159,7 +159,7 @@ export function modalView(s,ui,type,data={}) {
     body=`<div class="form-body">
       <div class="account-summary">${avatar(u.name,44)}<div><b>${esc(u.name)} <span class="role-badge role-${u.role==='admin'?'admin':'user'}">${u.role==='admin'?'Admin':'User'}</span></b><small>${esc(u.email)}</small></div></div>
       ${u.role==='admin'
-        ? `<div class="auth-note">You are signed in as <strong>Admin</strong>. You can add, edit, archive, restore, and delete teams, players, tournaments, and matches.</div><div class="panel-actions">${linkBtn('Manage teams','network/teams','users','btn btn-outline')}${linkBtn('Manage players','network/players','user','btn btn-outline')}${linkBtn('Manage tournaments','tournaments','trophy','btn btn-outline')}${linkBtn('Manage matches','matches','ball','btn btn-outline')}</div>`
+        ? `<div class="auth-note">You are signed in as <strong>Admin</strong>. You can add, edit, archive, restore, and delete teams, players, tournaments, and matches, and track logged-in users.</div><div class="panel-actions">${linkBtn("Who's logged in",'profile','users','btn btn-primary')}${linkBtn('Manage teams','network/teams','users','btn btn-outline')}${linkBtn('Manage players','network/players','user','btn btn-outline')}${linkBtn('Manage tournaments','tournaments','trophy','btn btn-outline')}${linkBtn('Manage matches','matches','ball','btn btn-outline')}</div>`
         : `<div class="auth-note">You are signed in as a regular member. Only an admin can add or remove teams and players, or remove tournaments and matches.</div>`}
       <div class="panel-actions">${linkBtn('My account','profile','user','btn btn-outline')}${button('Sign out','logout','','btn btn-danger-outline')}</div>
     </div>`;
