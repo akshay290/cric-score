@@ -9,8 +9,74 @@ const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f;}catch{retu
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{}};
 let guest=read('cricket-guest',null);
 if(!guest){guest='guest-'+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2));save('cricket-guest',guest);}
-const ui={route:'',profileId:read('cricket-profile',null),actor:guest,user:null,authStatus:{adminConfigured:true,adminSetupAvailable:false},showArchived:false,matchFilter:'all',statsGroup:'batting',statsCategory:'mostRuns',mobileMenu:false,modal:null,modalData:{},cart:read('cricket-cart',{}),trackDirection:read('cricket-direction',true)};
-let authToken=null, state=null, revision=-1, busy=false, toastTimer, refreshPromise=null, previousFocus=null;
+const isStandaloneMode=()=>window.matchMedia?.('(display-mode: standalone)').matches||navigator.standalone===true;
+const isIOSDevice=()=>/iphone|ipad|ipod/i.test(navigator.userAgent||'');
+const pushSupported=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const ui={route:'',profileId:read('cricket-profile',null),actor:guest,user:null,authStatus:{adminConfigured:true,adminSetupAvailable:false},showArchived:false,matchFilter:'all',statsGroup:'batting',statsCategory:'mostRuns',mobileMenu:false,modal:null,modalData:{},cart:read('cricket-cart',{}),trackDirection:read('cricket-direction',true),pwa:{installed:isStandaloneMode(),canInstall:false,isIOS:isIOSDevice(),pushSupported:pushSupported(),subscribed:false}};
+let deferredInstallPrompt=null, swRegistration=null, authToken=null, state=null, revision=-1, busy=false, toastTimer, refreshPromise=null, previousFocus=null;
+const offlineBanner=document.querySelector('#offline-banner');
+function updateOfflineBanner(){if(offlineBanner) offlineBanner.hidden=navigator.onLine!==false;}
+function urlBase64ToUint8Array(base64String){const padding='='.repeat((4-base64String.length%4)%4);const base64=(base64String+padding).replace(/-/g,'+').replace(/_/g,'/');const raw=atob(base64);const arr=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++) arr[i]=raw.charCodeAt(i);return arr;}
+async function initPWA(){
+  updateOfflineBanner();
+  window.addEventListener('online',updateOfflineBanner);
+  window.addEventListener('offline',updateOfflineBanner);
+  window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstallPrompt=e;ui.pwa.canInstall=true;render();});
+  window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;ui.pwa.canInstall=false;ui.pwa.installed=true;if(ui.modal==='pwaModal') replaceModal('pwaModal');render();toast('CricHeroes installed!');});
+  if('serviceWorker' in navigator){
+    try{
+      swRegistration=await navigator.serviceWorker.register('/sw.js');
+      if(pushSupported()){
+        const sub=await swRegistration.pushManager.getSubscription();
+        ui.pwa.subscribed=Boolean(sub);
+      }
+      render();
+    }catch{}
+  }
+}
+async function subscribePush(){
+  if(!pushSupported()){toast('Push notifications are not supported in this browser.');return;}
+  try{
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){toast('Notification permission was blocked.');return;}
+    const reg=swRegistration||await navigator.serviceWorker.ready;
+    swRegistration=reg;
+    const keyRes=await fetch('/api/push/public-key');
+    if(!keyRes.ok) throw new Error('Could not load push configuration.');
+    const { publicKey }=await keyRes.json();
+    const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(publicKey)});
+    const saveRes=await fetch('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub.toJSON())});
+    if(!saveRes.ok){const err=await saveRes.json().catch(()=>({}));throw new Error(err.error||'Could not enable notifications.');}
+    ui.pwa.subscribed=true;
+    if(ui.modal==='pwaModal') replaceModal('pwaModal');
+    render();
+    toast('Live match alerts enabled!');
+  }catch(e){toast(e.message||'Could not enable notifications.');}
+}
+async function unsubscribePush(){
+  try{
+    const reg=swRegistration||await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(sub){
+      await fetch('/api/push/unsubscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({endpoint:sub.endpoint})}).catch(()=>{});
+      await sub.unsubscribe();
+    }
+    ui.pwa.subscribed=false;
+    if(ui.modal==='pwaModal') replaceModal('pwaModal');
+    render();
+    toast('Live match alerts turned off.');
+  }catch(e){toast(e.message||'Could not turn off notifications.');}
+}
+async function testPush(){
+  try{
+    const reg=swRegistration||await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(!sub){toast('Enable live alerts first.');return;}
+    const r=await fetch('/api/push/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub.toJSON())});
+    if(!r.ok){const err=await r.json().catch(()=>({}));throw new Error(err.error||'Could not send test alert.');}
+    toast('Test alert sent!');
+  }catch(e){toast(e.message||'Could not send test alert.');}
+}
 function authHeaders(extra={}){return authToken?{...extra,Authorization:'Bearer '+authToken}:{...extra};}
 function isAdmin(){return ui.user?.role==='admin';}
 function updateActor(){if(!state?.profiles.some(p=>p.id===ui.profileId)) ui.profileId=null;ui.actor=ui.user?.id||ui.profileId||guest;}
@@ -154,6 +220,29 @@ document.addEventListener('click',async e=>{
   if(action==='matchFilter'){ui.matchFilter=a.dataset.value;render();return;}
   if(action==='statsGroup'){ui.statsGroup=a.dataset.value==='bowling'?'bowling':'batting';ui.statsCategory=ui.statsGroup==='bowling'?'mostWickets':'mostRuns';render();return;}
   if(action==='statsCategory'){ui.statsCategory=a.dataset.value;render();return;}
+  if(action==='pwaInstall'){
+    if(deferredInstallPrompt){
+      await deferredInstallPrompt.prompt();
+      const choice=await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt=null;ui.pwa.canInstall=false;
+      if(choice.outcome==='accepted') ui.pwa.installed=true;
+      render();return;
+    }
+    openModal('pwaModal');return;
+  }
+  if(action==='pwaTriggerInstall'){
+    if(deferredInstallPrompt){
+      await deferredInstallPrompt.prompt();
+      const choice=await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt=null;ui.pwa.canInstall=false;
+      if(choice.outcome==='accepted'){ui.pwa.installed=true;closeModal();}
+      render();return;
+    }
+    replaceModal('pwaModal');return;
+  }
+  if(action==='pushSubscribe'){await subscribePush();return;}
+  if(action==='pushUnsubscribe'){await unsubscribePush();return;}
+  if(action==='pushTest'){await testPush();return;}
   if(action==='toggleArchived'){ui.showArchived=!ui.showArchived;render();return;}
   if(action==='authTab'){replaceModal('auth',{tab:a.dataset.tab||'login'});return;}
   if(action==='logout'){
@@ -209,7 +298,7 @@ document.addEventListener('click',async e=>{
   if(signInModals.includes(action)&&!ui.user){
     replaceModal('auth',{tab:'login',error:'Please sign in to continue.'});return;
   }
-  const modalActions=['auth','account','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch','confirmDeleteListing','createMatch','createTeam','editTeam','createPlayer','editPlayer','createTournament','editTournament','startMatch','openers','extra','wicket','editBall','editMatch','stream','shareMatch','overlay','endInnings','listing','editListing','profile','newProfile','editProfile','post','search','cart'];
+  const modalActions=['auth','account','pwaModal','confirmDeleteTeam','confirmDeletePlayer','confirmDeleteTournament','confirmDeleteMatch','confirmDeleteListing','createMatch','createTeam','editTeam','createPlayer','editPlayer','createTournament','editTournament','startMatch','openers','extra','wicket','editBall','editMatch','stream','shareMatch','overlay','endInnings','listing','editListing','profile','newProfile','editProfile','post','search','cart'];
   if(modalActions.includes(action)){
     const data={id,tournament:a.dataset.tournament,type:a.dataset.type,tab:a.dataset.tab,innings:Number(a.dataset.innings||0),index:Number(a.dataset.index||0)};
     if(ui.modal)replaceModal(action,data);else openModal(action,data);return;
@@ -351,6 +440,7 @@ function exportScorecard(id){
   });
 }
 try{
+  initPWA();
   await loadAuth();
   await refresh();
   const events=new EventSource('/api/events');

@@ -28,7 +28,9 @@ const paths={
  filter:'<path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/>',
  book:'<path d="M3 5c4-1 7 0 9 3 2-3 5-4 9-3v14c-4-1-7 0-9 2-2-2-5-3-9-2V5Zm9 3v13"/>',
  flag:'<path d="M5 22V3c5-3 9 4 15 0v11c-6 4-10-3-15 0"/>',
- spark:'<path d="m12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Z"/>'
+ spark:'<path d="m12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Z"/>',
+ bell:'<path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+ phone:'<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>'
 };
 export const icon=(name,size=20)=>`<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||''}</svg>`;
 export const brand=()=>`<span class="brand-mark" aria-hidden="true"><img src="/assets/mark.svg" alt=""></span><span class="brand-word">cric<span>heroes</span></span>`;

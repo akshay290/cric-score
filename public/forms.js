@@ -245,6 +245,23 @@ export function modalView(s,ui,type,data={}) {
   else if(type==='search') {
     title='Search cricket';body=`<div class="form-body search-modal-body"><div class="search-input-wrap">${icon('search',20)}<input type="search" data-global-search placeholder="Search matches, teams, players…" autocomplete="off"></div><div class="search-results" data-search-results>${searchResults(s,'')}</div></div>`;wide=true;
   }
+  else if(type==='pwaModal') {
+    const pwa=ui.pwa||{};
+    title='Install app & live alerts';
+    const installSection=pwa.installed
+      ? `<div class="pwa-status pwa-ok">${icon('check',17)}<span>CricHeroes is already installed on this device.</span></div>`
+      : pwa.canInstall
+      ? `<div class="pwa-card"><h4>Install CricHeroes</h4><p class="muted">Install directly to your home screen for full-screen live scoring and instant alerts.</p>${button('Install app','pwaTriggerInstall','download','btn btn-primary')}</div>`
+      : pwa.isIOS
+      ? `<div class="pwa-card"><h4>Install on iPhone / iPad</h4><ol class="pwa-steps"><li>Open this page in <strong>Safari</strong>.</li><li>Tap the <strong>Share</strong> button at the bottom toolbar.</li><li>Scroll down and tap <strong>Add to Home Screen</strong>.</li><li>Open CricHeroes from your home screen to enable push alerts (iOS 16.4+).</li></ol></div>`
+      : `<div class="pwa-card"><h4>Install on Android or Desktop</h4><ol class="pwa-steps"><li>Open this page in <strong>Chrome</strong> or <strong>Edge</strong>.</li><li>Tap the menu (<strong>⋮</strong>) and select <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li><li>For a standalone Android <code>.apk</code>, enter your live app URL on <strong>pwabuilder.com</strong>.</li></ol></div>`;
+    const pushSection=!pwa.pushSupported
+      ? `<div class="auth-note">Push notifications require a modern browser over HTTPS (and on iPhone, iOS 16.4+ opened from the Home Screen).</div>`
+      : pwa.subscribed
+      ? `<div class="pwa-status pwa-ok">${icon('bell',17)}<span>Live match alerts are <strong>enabled</strong> on this device.</span></div><div class="panel-actions">${button('Send test alert','pushTest','bell','btn btn-outline')}${button('Turn off alerts','pushUnsubscribe','','btn btn-danger-outline')}</div>`
+      : `<div class="pwa-card"><h4>Live push alerts</h4><p class="muted">Get free instant notifications for match starts, wickets, 50s/100s, and final results.</p>${button('Enable live alerts','pushSubscribe','bell','btn btn-primary')}</div>`;
+    body=`<div class="form-body">${installSection}${pushSection}</div><div class="modal-footer pwa-modal-footer"><button type="button" class="btn btn-outline" data-action="closeModal">Done</button></div>`;
+  }
   else if(type==='cart') {title='Cricket store cart';body=cartView(ui);}
   else if(type==='info') {title=data.title;body=`<div class="form-body"><p>${esc(data.message)}</p></div>`;}
   return `<div class="modal-backdrop" data-backdrop><section class="modal ${wide?'modal-wide':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="modal-heading"><h2>${esc(title)}</h2><button class="icon-button" data-action="closeModal" aria-label="Close dialog">${icon('close',20)}</button></div>${body}</section></div>`;

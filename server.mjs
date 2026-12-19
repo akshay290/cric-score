@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { seedState } from './seed.mjs';
 import { applyAction } from './actions.mjs';
 import { createAuthStore, checkActionAccess } from './auth.mjs';
+import { createPushStore, buildMatchNotifications } from './push.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const dataDir = resolve(process.env.CRICKET_DATA_DIR || join(root, 'data'));
@@ -20,6 +21,7 @@ if (!read.get()) write.run(JSON.stringify(seedState()), 0);
 let row = read.get(), state = JSON.parse(row.body), revision = row.revision;
 
 const authStore = createAuthStore(db, process.env);
+const pushStore = createPushStore(db, process.env);
 
 const clients = new Set();
 function publish() { for (const client of clients) client.write('data: ' + revision + '\n\n'); }
@@ -40,6 +42,7 @@ const mime = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 const send = (res, status, body) => {
   res.writeHead(status, {
@@ -110,6 +113,46 @@ const server = createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
 
+  // Web Push notification endpoints (free VAPID, no Play Store required)
+  if (url.pathname === '/api/push/public-key' && req.method === 'GET') {
+    return send(res, 200, {
+      publicKey: pushStore.getPublicKey(),
+      subscribers: pushStore.subscriberCount(),
+    });
+  }
+  if (url.pathname === '/api/push/subscribe' && req.method === 'POST') {
+    try {
+      const payload = await readJson(req, 16000);
+      const saved = pushStore.saveSubscription(payload);
+      return send(res, 201, saved);
+    } catch (e) {
+      return send(res, e.status || 400, { error: e.message || 'Could not enable notifications.' });
+    }
+  }
+  if (url.pathname === '/api/push/unsubscribe' && req.method === 'POST') {
+    try {
+      const payload = await readJson(req, 8000);
+      const removed = pushStore.removeSubscription(payload?.endpoint);
+      return send(res, 200, removed);
+    } catch (e) {
+      return send(res, e.status || 400, { error: e.message || 'Could not disable notifications.' });
+    }
+  }
+  if (url.pathname === '/api/push/test' && req.method === 'POST') {
+    try {
+      const payload = await readJson(req, 16000);
+      await pushStore.sendToOne(payload, {
+        title: 'CricHeroes alerts are live!',
+        body: 'You will get instant updates for match starts, wickets, 50s/100s, and results.',
+        url: '/#matches',
+        tag: 'cricheroes-test',
+      });
+      return send(res, 200, { ok: true });
+    } catch (e) {
+      return send(res, e.statusCode || e.status || 400, { error: e.message || 'Could not send test notification.' });
+    }
+  }
+
   // Public read endpoints (existing workspace data stays intact)
   if (url.pathname === '/api/state' && req.method === 'GET') {
     syncFromDisk();
@@ -144,9 +187,10 @@ const server = createServer(async (req, res) => {
       }
 
       db.exec('BEGIN IMMEDIATE');
-      let next, result;
+      let prev, next, result;
       try {
         syncFromDisk();
+        prev = state;
         next = structuredClone(state);
         if (user && type === 'post') {
           safePayload.actor = user.id;
@@ -165,6 +209,10 @@ const server = createServer(async (req, res) => {
       state = next;
       revision++;
       publish();
+      const alerts = buildMatchNotifications(type, prev, next, safePayload);
+      for (const alert of alerts) {
+        pushStore.broadcast(alert).catch(() => {});
+      }
       return send(res, 200, { result, revision });
     } catch (e) {
       return send(res, e.status || 400, { error: e.message || 'Unable to save changes.' });
@@ -184,7 +232,12 @@ const server = createServer(async (req, res) => {
   if (!existsSync(filePath)) return send(res, 404, { error: 'Not found.' });
   try {
     const content = readFileSync(filePath);
-    res.writeHead(200, { 'Content-Type': mime[extname(filePath)] || 'application/octet-stream' });
+    const headers = { 'Content-Type': mime[extname(filePath)] || 'application/octet-stream' };
+    if (decodedPath === '/sw.js') {
+      headers['Service-Worker-Allowed'] = '/';
+      headers['Cache-Control'] = 'no-cache';
+    }
+    res.writeHead(200, headers);
     res.end(req.method === 'HEAD' ? undefined : content);
   } catch {
     send(res, 404, { error: 'Not found.' });
